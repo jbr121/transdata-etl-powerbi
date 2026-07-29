@@ -1,0 +1,30 @@
+# Credenciais (nunca versionar)
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Logs e debug
+*.log
+debug-*.log
+
+# IDE / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Power BI temporários
+*.tmp
+~$*
+
+# Exports locais
+*.csv
+*.xlsx
+/*.pbix
