@@ -1,17 +1,22 @@
 """
 Pipeline Transdata Atlas Export -> MySQL (Power BI)
 OAuth 2.0 client_credentials + paginação por âncora (startdate).
+
+Carga:
+  - Factos (paginados): incremental por janela de data (DELETE >= âncora + APPEND)
+  - Cadastros: full replace (tabelas pequenas de dimensão)
 """
 
 import json
 import os
 import time
 from typing import Any, Callable, Optional
+from urllib.parse import urlparse
 
 import pandas as pd
 import requests
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 load_dotenv()
 
@@ -215,36 +220,42 @@ def marcar_operador(registros: list, operatorid: str) -> list:
 # ==========================================
 # ENDPOINTS (ativos)
 # ==========================================
+# data_col: coluna de data APÓS json_normalize ("." vira "_")
 ENDPOINTS_PAGINADOS = [
     {
         "nome": "encerrantes",
         "tabela": "tb_encerrantes",
         "path": "/v2/system/{systemid}/operator/{operatorid}/gatherings/{date}",
         "ancora": ["date", "shift.enddate", "shift.startdate"],
+        "data_cols": ["date", "shift_enddate", "shift_startdate", "data"],
     },
     {
         "nome": "turnos",
         "tabela": "tb_turnos",
         "path": "/system/{systemid}/operator/{operatorid}/shifts/{date}",
         "ancora": ["DataMov", "Data", "DataFim", "DataIni"],
+        "data_cols": ["DataMov", "Data", "DataFim", "DataIni"],
     },
     {
         "nome": "acessos",
         "tabela": "tb_acessos",
         "path": "/system/{systemid}/operator/{operatorid}/shiftsaccess/{date}",
         "ancora": ["DataMov", "Data"],
+        "data_cols": ["DataMov", "Data", "Data_ajustada"],
     },
     {
         "nome": "viagens",
         "tabela": "tb_viagens",
         "path": "/system/{systemid}/operator/{operatorid}/trips/{date}",
         "ancora": ["DataFim", "DataInicio"],
+        "data_cols": ["DataFim", "DataInicio"],
     },
     {
         "nome": "caixas",
         "tabela": "tb_caixas",
         "path": "/v2/system/{systemid}/operator/{operatorid}/report/cashier/{date}",
         "ancora": ["closuredate"],
+        "data_cols": ["closuredate"],
     },
 ]
 
@@ -283,17 +294,44 @@ ENDPOINTS_CADASTRO = [
 
 
 # ==========================================
-# MYSQL (Tratamento para dicionários/listas)
+# MYSQL — FULL (cadastros) + INCREMENTAL (factos)
 # ==========================================
-def salvar_mysql(registros: list, tabela: str) -> None:
-    if not registros:
-        print(f"  ⚠️ Nada para salvar em '{tabela}'.")
-        return
+def _db_name_from_uri(uri: str) -> str:
+    path = urlparse(uri).path or ""
+    return path.lstrip("/").split("?")[0] or "db_transdata"
 
+
+def _tabela_existe(engine, tabela: str) -> bool:
+    db = _db_name_from_uri(DB_URI)
+    sql = text(
+        """
+        SELECT COUNT(*) AS n
+        FROM information_schema.tables
+        WHERE table_schema = :db AND table_name = :tabela
+        """
+    )
+    with engine.connect() as conn:
+        n = conn.execute(sql, {"db": db, "tabela": tabela}).scalar()
+    return bool(n)
+
+
+def _colunas_tabela(engine, tabela: str) -> set[str]:
+    db = _db_name_from_uri(DB_URI)
+    sql = text(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = :db AND table_name = :tabela
+        """
+    )
+    with engine.connect() as conn:
+        rows = conn.execute(sql, {"db": db, "tabela": tabela}).fetchall()
+    return {r[0] for r in rows}
+
+
+def _preparar_dataframe(registros: list) -> pd.DataFrame:
     df = pd.json_normalize(registros)
     df.columns = [c.replace(".", "_") for c in df.columns]
-
-    # Converte dicionários e listas internas para texto JSON (evita erro no MySQL)
     for col in df.columns:
         if df[col].apply(lambda x: isinstance(x, (dict, list))).any():
             df[col] = df[col].apply(
@@ -301,8 +339,22 @@ def salvar_mysql(registros: list, tabela: str) -> None:
                 if isinstance(x, (dict, list))
                 else x
             )
+    return df
 
-    print(f"  💾 Gravando {len(df)} linhas em '{tabela}'...")
+
+def _ancora_sql(data_inicial: str) -> str:
+    """Normaliza âncora ISO para comparação textual/datetime no MySQL."""
+    return (data_inicial or "").replace("Z", "").replace("T", " ")[:19]
+
+
+def salvar_mysql_full(registros: list, tabela: str) -> None:
+    """Cadastros: substitui a tabela inteira."""
+    if not registros:
+        print(f"  ⚠️ Nada para salvar em '{tabela}'.")
+        return
+
+    df = _preparar_dataframe(registros)
+    print(f"  💾 [FULL] Gravando {len(df)} linhas em '{tabela}'...")
     try:
         engine = create_engine(DB_URI)
         df.to_sql(
@@ -313,9 +365,102 @@ def salvar_mysql(registros: list, tabela: str) -> None:
             chunksize=1000,
             method="multi",
         )
-        print(f"  ✅ Tabela '{tabela}' atualizada.")
+        print(f"  ✅ Tabela '{tabela}' recriada (full).")
     except Exception as e:
         print(f"  ❌ Erro MySQL ({tabela}): {e}")
+
+
+def salvar_mysql_incremental(
+    registros: list,
+    tabela: str,
+    data_cols: list[str],
+    operator_ids: list[str],
+    data_inicial: str,
+) -> None:
+    """
+    Factos: apaga a janela reprocessada (data >= âncora + operadoras do run) e faz APPEND.
+    Evita duplicar ao reexecutar o pipeline sem apagar histórico anterior à âncora.
+    """
+    if not registros:
+        print(f"  ⚠️ Nada para salvar em '{tabela}'.")
+        return
+
+    df = _preparar_dataframe(registros)
+    print(f"  💾 [INCREMENTAL] Preparando {len(df)} linhas para '{tabela}'...")
+
+    try:
+        engine = create_engine(DB_URI)
+
+        if not _tabela_existe(engine, tabela):
+            df.to_sql(
+                name=tabela,
+                con=engine,
+                if_exists="replace",
+                index=False,
+                chunksize=1000,
+                method="multi",
+            )
+            print(f"  ✅ Tabela '{tabela}' criada pela primeira vez.")
+            return
+
+        cols_existentes = _colunas_tabela(engine, tabela)
+        data_col = next((c for c in data_cols if c in cols_existentes and c in df.columns), None)
+        # Se a coluna de data ainda não existe na tabela antiga, tenta só no DF novo
+        if data_col is None:
+            data_col = next((c for c in data_cols if c in df.columns), None)
+
+        ancora = _ancora_sql(data_inicial)
+        ops = [op for op in operator_ids if op]
+
+        if data_col and "operatorid" in cols_existentes and ops:
+            placeholders = ", ".join([f":op{i}" for i in range(len(ops))])
+            params = {f"op{i}": op for i, op in enumerate(ops)}
+            params["ancora"] = ancora
+            sql = text(
+                f"""
+                DELETE FROM `{tabela}`
+                WHERE `operatorid` IN ({placeholders})
+                  AND `{data_col}` >= :ancora
+                """
+            )
+            with engine.begin() as conn:
+                result = conn.execute(sql, params)
+                print(
+                    f"  🧹 Removidos {result.rowcount} registos "
+                    f"(operatorid + {data_col} >= {ancora})."
+                )
+        elif data_col and data_col in cols_existentes:
+            sql = text(f"DELETE FROM `{tabela}` WHERE `{data_col}` >= :ancora")
+            with engine.begin() as conn:
+                result = conn.execute(sql, {"ancora": ancora})
+                print(f"  🧹 Removidos {result.rowcount} registos ({data_col} >= {ancora}).")
+        else:
+            print(
+                "  ⚠️ Sem coluna de data compatível para DELETE seletivo — "
+                "append simples (pode haver duplicados se a API reenviar)."
+            )
+
+        # Alinha colunas: só grava colunas já existentes + novas são ignoradas no append
+        # Se o DF tiver colunas novas, to_sql append pode falhar — restringe às existentes.
+        cols_comuns = [c for c in df.columns if c in cols_existentes]
+        if not cols_comuns:
+            print(f"  ❌ Nenhuma coluna em comum com '{tabela}'. Abortado.")
+            return
+        if len(cols_comuns) < len(df.columns):
+            print(f"  ℹ️ Append com {len(cols_comuns)}/{len(df.columns)} colunas (schema estável).")
+        df_out = df[cols_comuns]
+
+        df_out.to_sql(
+            name=tabela,
+            con=engine,
+            if_exists="append",
+            index=False,
+            chunksize=1000,
+            method="multi",
+        )
+        print(f"  ✅ Append de {len(df_out)} linhas em '{tabela}'.")
+    except Exception as e:
+        print(f"  ❌ Erro MySQL incremental ({tabela}): {e}")
 
 
 # ==========================================
@@ -324,9 +469,11 @@ def salvar_mysql(registros: list, tabela: str) -> None:
 def main() -> None:
     print("=" * 60)
     print("🚀 TRANSDATA EXPORT -> MYSQL")
-    print(f"   Sistema    : {SYSTEM_ID}")
-    print(f"   Operadores: {', '.join(OPERATOR_IDS)}")
-    print(f"   Âncora     : {DATA_INICIAL}")
+    print(f"   Sistema     : {SYSTEM_ID}")
+    print(f"   Operadores  : {', '.join(OPERATOR_IDS)}")
+    print(f"   Âncora      : {DATA_INICIAL}")
+    print("   Factos      : carga INCREMENTAL (janela de data)")
+    print("   Cadastros   : carga FULL (replace)")
     print("=" * 60)
 
     token = obter_token()
@@ -346,7 +493,14 @@ def main() -> None:
 
             dados = extrair_paginado(token, build_url, ep["ancora"], DATA_INICIAL)
             todos.extend(marcar_operador(dados, op))
-        salvar_mysql(todos, ep["tabela"])
+
+        salvar_mysql_incremental(
+            todos,
+            ep["tabela"],
+            data_cols=ep.get("data_cols", []),
+            operator_ids=OPERATOR_IDS,
+            data_inicial=DATA_INICIAL,
+        )
 
     for ep in ENDPOINTS_CADASTRO:
         print(f"\n▶ CADASTRO: {ep['nome'].upper()}")
@@ -355,7 +509,7 @@ def main() -> None:
             print(f"  · {op} ({OPERADORES.get(op, '')})")
             dados = extrair_cadastro(token, url_export(ep["path"], op))
             todos.extend(marcar_operador(dados, op))
-        salvar_mysql(todos, ep["tabela"])
+        salvar_mysql_full(todos, ep["tabela"])
 
     print("\n🎉 Pipeline finalizado.")
 

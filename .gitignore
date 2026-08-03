@@ -1,6 +1,9 @@
 # Credenciais (nunca versionar)
 .env
 
+# Clone aninhado / cópia local do repo
+PRtransdata-etl-powerbi/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -28,3 +31,9 @@ Thumbs.db
 *.csv
 *.xlsx
 /*.pbix
+
+# Mantém prints do dashboard no GitHub
+!docs/*.png
+!docs/*.jpg
+!docs/*.jpeg
+!docs/*.webp
