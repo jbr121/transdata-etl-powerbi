@@ -8,8 +8,11 @@ Carga:
 """
 
 import json
+import logging
 import os
+import sys
 import time
+from datetime import datetime
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
@@ -23,11 +26,14 @@ load_dotenv()
 # ==========================================
 # CONFIGURAÇÕES E CREDENCIAIS
 # ==========================================
-CLIENT_ID = os.getenv("CLIENT_ID", "")
-CLIENT_SECRET = os.getenv("CLIENT_SECRET", "")
-SYSTEM_ID = os.getenv("SYSTEM_ID", "ITJ")
-DB_URI = os.getenv("DB_URI", "mysql+pymysql://root:@localhost:3306/db_transdata")
-DATA_INICIAL = os.getenv("DATA_INICIAL", "2026-07-01T00:00:00Z")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+LOG_DIR = os.path.join(BASE_DIR, "logs")
+
+CLIENT_ID = os.getenv("CLIENT_ID", "").strip()
+CLIENT_SECRET = os.getenv("CLIENT_SECRET", "").strip()
+SYSTEM_ID = os.getenv("SYSTEM_ID", "ITJ").strip()
+DB_URI = os.getenv("DB_URI", "mysql+pymysql://root:@localhost:3306/db_transdata").strip()
+DATA_INICIAL = os.getenv("DATA_INICIAL", "2026-07-01T00:00:00Z").strip()
 
 # Mapeamento Oficial das 3 Operadoras
 OPERADORES = {
@@ -44,28 +50,101 @@ TOKEN_URL_FALLBACK = "https://atlas.itstransdata.com/h/oauth2/token"
 EXPORT_BASE = "https://atlas.itstransdata.com/api/export"
 REQUEST_SLEEP = 0.3
 MAX_PAGES = 5000
+HTTP_RETRIES = 3
+HTTP_RETRY_SLEEP = 2.0
+
+logger = logging.getLogger("transdata_etl")
+
+
+def configurar_logging() -> None:
+    os.makedirs(LOG_DIR, exist_ok=True)
+    log_file = os.path.join(LOG_DIR, f"etl_{datetime.now():%Y%m%d}.log")
+
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    fmt = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+
+    fh = logging.FileHandler(log_file, encoding="utf-8")
+    fh.setFormatter(fmt)
+    logger.addHandler(fh)
+
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    logger.addHandler(sh)
+
+    logger.info("Log em ficheiro: %s", log_file)
+
+
+def validar_config() -> list[str]:
+    """Valida .env antes de gastar chamadas à API."""
+    erros: list[str] = []
+    if not CLIENT_ID or CLIENT_ID.startswith("seu_"):
+        erros.append("CLIENT_ID em falta ou ainda é placeholder (.env).")
+    if not CLIENT_SECRET or CLIENT_SECRET.startswith("sua_"):
+        erros.append("CLIENT_SECRET em falta ou ainda é placeholder (.env).")
+    if not SYSTEM_ID:
+        erros.append("SYSTEM_ID vazio.")
+    if not OPERATOR_IDS:
+        erros.append("OPERATOR_IDS vazio.")
+    if not DB_URI.startswith("mysql"):
+        erros.append("DB_URI inválida (esperado mysql+pymysql://...).")
+    if not DATA_INICIAL:
+        erros.append("DATA_INICIAL vazia.")
+    if not os.path.exists(os.path.join(BASE_DIR, ".env")):
+        erros.append("Ficheiro .env não encontrado (copie de .env.example).")
+    return erros
+
+
+def http_request(method: str, url: str, **kwargs) -> Optional[requests.Response]:
+    """GET/POST com retries para falhas de rede e HTTP 429/5xx."""
+    timeout = kwargs.pop("timeout", 60)
+    for tentativa in range(1, HTTP_RETRIES + 1):
+        try:
+            res = requests.request(method, url, timeout=timeout, **kwargs)
+            if res.status_code in (429, 500, 502, 503, 504) and tentativa < HTTP_RETRIES:
+                espera = HTTP_RETRY_SLEEP * tentativa
+                logger.warning(
+                    "HTTP %s em %s — retry %s/%s em %.1fs",
+                    res.status_code,
+                    url,
+                    tentativa,
+                    HTTP_RETRIES,
+                    espera,
+                )
+                time.sleep(espera)
+                continue
+            return res
+        except requests.RequestException as e:
+            if tentativa >= HTTP_RETRIES:
+                logger.error("Falha de rede após %s tentativas (%s): %s", HTTP_RETRIES, url, e)
+                return None
+            espera = HTTP_RETRY_SLEEP * tentativa
+            logger.warning(
+                "Erro de rede (%s) — retry %s/%s em %.1fs",
+                e,
+                tentativa,
+                HTTP_RETRIES,
+                espera,
+            )
+            time.sleep(espera)
+    return None
 
 
 # ==========================================
 # AUTENTICAÇÃO OAuth 2.0
 # ==========================================
 def obter_token_url() -> str:
-    try:
-        res = requests.get(OIDC_DISCOVERY, timeout=15)
-        if res.status_code == 200:
-            endpoint = res.json().get("token_endpoint")
-            if endpoint:
-                return endpoint
-    except Exception as e:
-        print(f"⚠️ Discovery OIDC falhou ({e}), usando fallback.")
+    res = http_request("GET", OIDC_DISCOVERY, timeout=15)
+    if res is not None and res.status_code == 200:
+        endpoint = res.json().get("token_endpoint")
+        if endpoint:
+            return endpoint
+    logger.warning("Discovery OIDC falhou, usando fallback.")
     return TOKEN_URL_FALLBACK
 
 
 def obter_token() -> Optional[str]:
-    if not CLIENT_ID or not CLIENT_SECRET:
-        print("❌ Defina CLIENT_ID e CLIENT_SECRET no ficheiro .env (veja .env.example).")
-        return None
-
     token_url = obter_token_url()
     payload = {
         "grant_type": "client_credentials",
@@ -74,16 +153,16 @@ def obter_token() -> Optional[str]:
     }
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
 
-    try:
-        res = requests.post(token_url, data=payload, headers=headers, timeout=20)
-        if res.status_code == 200:
-            token = res.json().get("access_token")
-            if token:
-                print("🔑 Token OAuth gerado com sucesso.")
-                return token
-        print(f"❌ Falha no token [{res.status_code}]: {res.text[:300]}")
-    except Exception as e:
-        print(f"❌ Erro ao obter token: {e}")
+    res = http_request("POST", token_url, data=payload, headers=headers, timeout=20)
+    if res is None:
+        logger.error("Sem resposta ao pedir token.")
+        return None
+    if res.status_code == 200:
+        token = res.json().get("access_token")
+        if token:
+            logger.info("Token OAuth gerado com sucesso.")
+            return token
+    logger.error("Falha no token [%s]: %s", res.status_code, res.text[:300])
     return None
 
 
@@ -139,41 +218,41 @@ def extrair_paginado(
 
     for pagina in range(1, MAX_PAGES + 1):
         if ancora in visto_ancoras:
-            print("    ⚠️ Âncora repetida — encerrando.")
+            logger.warning("Âncora repetida — encerrando.")
             break
         visto_ancoras.add(ancora)
 
         url = url_builder(ancora)
-        try:
-            res = requests.get(
-                url,
-                headers=auth_headers(token),
-                params=params or {},
-                timeout=60,
-            )
-        except Exception as e:
-            print(f"    ❌ Erro de rede: {e}")
+        res = http_request(
+            "GET",
+            url,
+            headers=auth_headers(token),
+            params=params or {},
+            timeout=60,
+        )
+        if res is None:
+            logger.error("Erro de rede na página %s — encerrando endpoint.", pagina)
             break
 
         if res.status_code == 204:
-            print("    🏁 Sem conteúdo (204).")
+            logger.info("Sem conteúdo (204).")
             break
 
         if res.status_code != 200:
-            print(f"    ⚠️ Status [{res.status_code}]: {res.text[:250]}")
+            logger.warning("Status [%s]: %s", res.status_code, res.text[:250])
             break
 
         lote = _extrair_lista(res.json())
         if not lote:
-            print("    🏁 Fim (lote vazio).")
+            logger.info("Fim (lote vazio).")
             break
 
         todos.extend(lote)
-        print(f"    📦 Página {pagina}: +{len(lote)} (total {len(todos)})")
+        logger.info("Página %s: +%s (total %s)", pagina, len(lote), len(todos))
 
         nova = _proxima_ancora(lote, campos_ancora, ancora)
         if nova == ancora:
-            print("    🏁 Âncora não avançou — fim.")
+            logger.info("Âncora não avançou — fim.")
             break
         ancora = nova
         time.sleep(REQUEST_SLEEP)
@@ -182,20 +261,19 @@ def extrair_paginado(
 
 
 def extrair_cadastro(token: str, url: str) -> list:
-    try:
-        res = requests.get(url, headers=auth_headers(token), timeout=60)
-    except Exception as e:
-        print(f"    ❌ Erro de rede: {e}")
+    res = http_request("GET", url, headers=auth_headers(token), timeout=60)
+    if res is None:
+        logger.error("Erro de rede no cadastro.")
         return []
 
     if res.status_code == 204:
         return []
     if res.status_code != 200:
-        print(f"    ⚠️ Status [{res.status_code}]: {res.text[:250]}")
+        logger.warning("Status [%s]: %s", res.status_code, res.text[:250])
         return []
 
     lote = _extrair_lista(res.json())
-    print(f"    📦 {len(lote)} registros")
+    logger.info("%s registros de cadastro", len(lote))
     return lote
 
 
@@ -350,11 +428,11 @@ def _ancora_sql(data_inicial: str) -> str:
 def salvar_mysql_full(registros: list, tabela: str) -> None:
     """Cadastros: substitui a tabela inteira."""
     if not registros:
-        print(f"  ⚠️ Nada para salvar em '{tabela}'.")
+        logger.warning("Nada para salvar em '%s'.", tabela)
         return
 
     df = _preparar_dataframe(registros)
-    print(f"  💾 [FULL] Gravando {len(df)} linhas em '{tabela}'...")
+    logger.info("[FULL] Gravando %s linhas em '%s'...", len(df), tabela)
     try:
         engine = create_engine(DB_URI)
         df.to_sql(
@@ -365,9 +443,9 @@ def salvar_mysql_full(registros: list, tabela: str) -> None:
             chunksize=1000,
             method="multi",
         )
-        print(f"  ✅ Tabela '{tabela}' recriada (full).")
+        logger.info("Tabela '%s' recriada (full).", tabela)
     except Exception as e:
-        print(f"  ❌ Erro MySQL ({tabela}): {e}")
+        logger.error("Erro MySQL (%s): %s", tabela, e)
 
 
 def salvar_mysql_incremental(
@@ -382,11 +460,11 @@ def salvar_mysql_incremental(
     Evita duplicar ao reexecutar o pipeline sem apagar histórico anterior à âncora.
     """
     if not registros:
-        print(f"  ⚠️ Nada para salvar em '{tabela}'.")
+        logger.warning("Nada para salvar em '%s'.", tabela)
         return
 
     df = _preparar_dataframe(registros)
-    print(f"  💾 [INCREMENTAL] Preparando {len(df)} linhas para '{tabela}'...")
+    logger.info("[INCREMENTAL] Preparando %s linhas para '%s'...", len(df), tabela)
 
     try:
         engine = create_engine(DB_URI)
@@ -400,12 +478,11 @@ def salvar_mysql_incremental(
                 chunksize=1000,
                 method="multi",
             )
-            print(f"  ✅ Tabela '{tabela}' criada pela primeira vez.")
+            logger.info("Tabela '%s' criada pela primeira vez.", tabela)
             return
 
         cols_existentes = _colunas_tabela(engine, tabela)
         data_col = next((c for c in data_cols if c in cols_existentes and c in df.columns), None)
-        # Se a coluna de data ainda não existe na tabela antiga, tenta só no DF novo
         if data_col is None:
             data_col = next((c for c in data_cols if c in df.columns), None)
 
@@ -425,29 +502,33 @@ def salvar_mysql_incremental(
             )
             with engine.begin() as conn:
                 result = conn.execute(sql, params)
-                print(
-                    f"  🧹 Removidos {result.rowcount} registos "
-                    f"(operatorid + {data_col} >= {ancora})."
+                logger.info(
+                    "Removidos %s registos (operatorid + %s >= %s).",
+                    result.rowcount,
+                    data_col,
+                    ancora,
                 )
         elif data_col and data_col in cols_existentes:
             sql = text(f"DELETE FROM `{tabela}` WHERE `{data_col}` >= :ancora")
             with engine.begin() as conn:
                 result = conn.execute(sql, {"ancora": ancora})
-                print(f"  🧹 Removidos {result.rowcount} registos ({data_col} >= {ancora}).")
+                logger.info("Removidos %s registos (%s >= %s).", result.rowcount, data_col, ancora)
         else:
-            print(
-                "  ⚠️ Sem coluna de data compatível para DELETE seletivo — "
-                "append simples (pode haver duplicados se a API reenviar)."
+            logger.warning(
+                "Sem coluna de data compatível para DELETE seletivo — "
+                "append simples (pode haver duplicados)."
             )
 
-        # Alinha colunas: só grava colunas já existentes + novas são ignoradas no append
-        # Se o DF tiver colunas novas, to_sql append pode falhar — restringe às existentes.
         cols_comuns = [c for c in df.columns if c in cols_existentes]
         if not cols_comuns:
-            print(f"  ❌ Nenhuma coluna em comum com '{tabela}'. Abortado.")
+            logger.error("Nenhuma coluna em comum com '%s'. Abortado.", tabela)
             return
         if len(cols_comuns) < len(df.columns):
-            print(f"  ℹ️ Append com {len(cols_comuns)}/{len(df.columns)} colunas (schema estável).")
+            logger.info(
+                "Append com %s/%s colunas (schema estável).",
+                len(cols_comuns),
+                len(df.columns),
+            )
         df_out = df[cols_comuns]
 
         df_out.to_sql(
@@ -458,34 +539,44 @@ def salvar_mysql_incremental(
             chunksize=1000,
             method="multi",
         )
-        print(f"  ✅ Append de {len(df_out)} linhas em '{tabela}'.")
+        logger.info("Append de %s linhas em '%s'.", len(df_out), tabela)
     except Exception as e:
-        print(f"  ❌ Erro MySQL incremental ({tabela}): {e}")
+        logger.error("Erro MySQL incremental (%s): %s", tabela, e)
 
 
 # ==========================================
 # EXECUÇÃO PRINCIPAL
 # ==========================================
 def main() -> None:
-    print("=" * 60)
-    print("🚀 TRANSDATA EXPORT -> MYSQL")
-    print(f"   Sistema     : {SYSTEM_ID}")
-    print(f"   Operadores  : {', '.join(OPERATOR_IDS)}")
-    print(f"   Âncora      : {DATA_INICIAL}")
-    print("   Factos      : carga INCREMENTAL (janela de data)")
-    print("   Cadastros   : carga FULL (replace)")
-    print("=" * 60)
+    configurar_logging()
+
+    erros = validar_config()
+    if erros:
+        for erro in erros:
+            logger.error("Config: %s", erro)
+        logger.error("Abortado. Corrija o .env (veja .env.example) e volte a correr.")
+        sys.exit(1)
+
+    logger.info("=" * 60)
+    logger.info("TRANSDATA EXPORT -> MYSQL")
+    logger.info("Sistema     : %s", SYSTEM_ID)
+    logger.info("Operadores  : %s", ", ".join(OPERATOR_IDS))
+    logger.info("Âncora      : %s", DATA_INICIAL)
+    logger.info("Factos      : carga INCREMENTAL (janela de data)")
+    logger.info("Cadastros   : carga FULL (replace)")
+    logger.info("HTTP retries: %s", HTTP_RETRIES)
+    logger.info("=" * 60)
 
     token = obter_token()
     if not token:
-        print("❌ Abortado: sem token.")
-        return
+        logger.error("Abortado: sem token.")
+        sys.exit(1)
 
     for ep in ENDPOINTS_PAGINADOS:
-        print(f"\n▶ {ep['nome'].upper()}")
+        logger.info("▶ %s", ep["nome"].upper())
         todos: list = []
         for op in OPERATOR_IDS:
-            print(f"  · {op} ({OPERADORES.get(op, '')})")
+            logger.info("  · %s (%s)", op, OPERADORES.get(op, ""))
             path_tpl = ep["path"]
 
             def build_url(date: str, _op=op, _path=path_tpl) -> str:
@@ -503,15 +594,15 @@ def main() -> None:
         )
 
     for ep in ENDPOINTS_CADASTRO:
-        print(f"\n▶ CADASTRO: {ep['nome'].upper()}")
+        logger.info("▶ CADASTRO: %s", ep["nome"].upper())
         todos = []
         for op in OPERATOR_IDS:
-            print(f"  · {op} ({OPERADORES.get(op, '')})")
+            logger.info("  · %s (%s)", op, OPERADORES.get(op, ""))
             dados = extrair_cadastro(token, url_export(ep["path"], op))
             todos.extend(marcar_operador(dados, op))
         salvar_mysql_full(todos, ep["tabela"])
 
-    print("\n🎉 Pipeline finalizado.")
+    logger.info("Pipeline finalizado com sucesso.")
 
 
 if __name__ == "__main__":
