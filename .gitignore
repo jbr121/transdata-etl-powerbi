@@ -38,3 +38,7 @@ Thumbs.db
 !docs/*.jpg
 !docs/*.jpeg
 !docs/*.webp
+
+# Evita duplicar print na raiz do projeto
+/dashboard-visao-geral.jpg
+/dashboard-visao-geral.png

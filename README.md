@@ -28,9 +28,9 @@ Repo: https://github.com/jbr121/transdata-etl-powerbi
 
 Página: **Visão Geral** — acessos diários, valor usado e comparativo por operadora.
 
-![Dashboard Visão Geral — acessos diários](docs/dashboard-visao-geral.png)
+![Dashboard Visão Geral — acessos diários](docs/dashboard-visao-geral.jpg)
 
-> Se a imagem não aparecer, grava o print em `docs/dashboard-visao-geral.png`.  
+> Print do dashboard em `docs/dashboard-visao-geral.jpg`.  
 > Guia: [`docs/POWERBI_PAGINA1.md`](docs/POWERBI_PAGINA1.md)
 
 ## Stack
@@ -88,7 +88,7 @@ Agendar diariamente: [`docs/AGENDAR_WINDOWS.md`](docs/AGENDAR_WINDOWS.md)
 ├── docs/
 │   ├── POWERBI_PAGINA1.md
 │   ├── AGENDAR_WINDOWS.md
-│   └── dashboard-visao-geral.png
+│   └── dashboard-visao-geral.jpg
 └── logs/                    # gerado em runtime (ignorado no Git)
 ```
 
