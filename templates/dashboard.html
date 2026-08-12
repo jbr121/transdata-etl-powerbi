@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Visão geral | Painel Transdata{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">CENTRAL DE INDICADORES</p>
+    <h1>Visão geral da operação</h1>
+    <p>Consulte os dados de bilhetagem atualizados pelo ETL diário.</p>
+  </div>
+</section>
+
+<form class="filters" method="get">
+  <div class="filters-heading">
+    <div>
+      <span class="filters-icon">⌕</span>
+      <strong>Filtros de consulta</strong>
+    </div>
+    <div class="quick-periods" aria-label="Períodos rápidos">
+      <button type="button" class="period-button" data-days="0">Hoje</button>
+      <button type="button" class="period-button" data-days="7">7 dias</button>
+      <button type="button" class="period-button" data-days="30">30 dias</button>
+    </div>
+  </div>
+  <label>Operadora
+    <select name="operator_id">
+      <option value="">Todas</option>
+      {% for operator in operators %}
+      <option value="{{ operator.operatorid }}" {% if filters.operator_id == operator.operatorid %}selected{% endif %}>
+        {{ operator.operator_nome or operator.operatorid }}
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Data inicial
+    <input type="date" name="start_date" value="{{ filters.start_date or '' }}">
+  </label>
+  <label>Data final
+    <input type="date" name="end_date" value="{{ filters.end_date or '' }}">
+  </label>
+  <label>Tipo de cartão
+    <select name="family_id">
+      <option value="">Todos</option>
+      {% for family in families %}
+      <option value="{{ family.id }}" {% if filters.family_id == family.id|string %}selected{% endif %}>
+        {{ family.name or ('Família ' ~ family.id) }}
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Produto / cartão
+    <select name="product_id">
+      <option value="">Todos</option>
+      {% for product in products %}
+      <option value="{{ product.id }}" {% if filters.product_id == product.id|string %}selected{% endif %}>
+        {{ product.name or ('Produto ' ~ product.id) }}
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Aplicar filtros</button>
+  <a class="secondary-button" href="{{ url_for('dashboard') }}">Limpar</a>
+</form>
+
+<section class="metrics">
+  <article class="metric"><span>Transações</span><strong>{{ "{:,.0f}".format(metrics.transactions).replace(",", ".") }}</strong></article>
+  <article class="metric"><span>Valor usado</span><strong>R$ {{ "{:,.2f}".format(metrics.used_value).replace(",", "X").replace(".", ",").replace("X", ".") }}</strong></article>
+  {% if trips_available %}
+  <article class="metric"><span>Viagens</span><strong>{{ "{:,.0f}".format(metrics.trips).replace(",", ".") }}</strong></article>
+  {% endif %}
+  <article class="metric"><span>Operadoras ativas</span><strong>{{ metrics.active_operators }}</strong></article>
+</section>
+
+<section class="grid-two">
+  <article class="panel">
+    <h2>Transações por operadora</h2>
+    {% set maximum = by_operator|map(attribute='total')|max if by_operator else 1 %}
+    {% for item in by_operator %}
+    <div class="bar-row">
+      <span title="{{ item.name }}">{{ item.name }}</span>
+      <div class="bar-track"><i style="width: {{ (item.total / maximum * 100)|round(1) }}%"></i></div>
+      <b>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</b>
+    </div>
+    {% else %}<p class="empty">Sem dados para os filtros selecionados.</p>{% endfor %}
+  </article>
+
+  <article class="panel">
+    <h2>Tipos de cartão mais utilizados</h2>
+    {% set card_maximum = card_types|map(attribute='total')|max if card_types else 1 %}
+    {% for item in card_types %}
+    <div class="bar-row">
+      <span title="{{ item.name }}">{{ item.name }}</span>
+      <div class="bar-track card"><i style="width: {{ (item.total / card_maximum * 100)|round(1) }}%"></i></div>
+      <b>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</b>
+    </div>
+    {% else %}<p class="empty">Sem categoria de cartão disponível.</p>{% endfor %}
+  </article>
+</section>
+
+<section class="panel">
+  <h2>Transações por dia</h2>
+  {% if daily %}
+  {% set daily_maximum = daily|map(attribute='total')|max %}
+  <div class="daily-chart">
+    {% for item in daily %}
+    <div class="daily-column" title="{{ item.day }}: {{ item.total }} transações">
+      <i style="height: {{ ([item.total / daily_maximum * 100, 2]|max)|round(1) }}%"></i>
+      {% if loop.index0 % 5 == 0 %}<small>{{ item.day.strftime('%d/%m') if item.day.strftime else item.day }}</small>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="empty">Sem dados para os filtros selecionados.</p>{% endif %}
+</section>
+
+<section class="grid-two">
+  <article class="panel table-panel">
+    <h2>Resumo por operadora</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Operadora</th><th>Transações</th><th>Valor usado</th>{% if trips_available %}<th>Viagens</th>{% endif %}</tr></thead>
+        <tbody>
+          {% for item in summary_by_operator %}
+          <tr>
+            <td>{{ item.name }}</td>
+            <td>{{ "{:,.0f}".format(item.transactions).replace(",", ".") }}</td>
+            <td>R$ {{ "{:,.2f}".format(item.used_value).replace(",", "X").replace(".", ",").replace("X", ".") }}</td>
+            {% if trips_available %}
+            <td>{{ "{:,.0f}".format(item.trips).replace(",", ".") }}</td>
+            {% endif %}
+          </tr>
+          {% else %}<tr><td colspan="{{ 4 if trips_available else 3 }}">Sem dados para os filtros.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if not trips_available %}<p class="table-note">Viagens foram ocultadas: elas não possuem relação com produto ou tipo de cartão.</p>{% endif %}
+  </article>
+
+  <article class="panel table-panel">
+    <h2>Uso por tipo de cartão</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tipo</th><th>Transações</th><th>Participação</th></tr></thead>
+        <tbody>
+          {% for item in card_types %}
+          <tr><td>{{ item.name }}</td><td>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</td><td>{{ item.percentage }}%</td></tr>
+          {% else %}<tr><td colspan="3">Sem dados para os filtros.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
+<section class="grid-two">
+  <article class="panel table-panel">
+    <h2>Produtos / cartões mais utilizados</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Produto</th><th>Transações</th><th>Valor usado</th></tr></thead>
+        <tbody>
+          {% for item in top_products %}
+          <tr>
+            <td>{{ item.name }}</td>
+            <td>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</td>
+            <td>R$ {{ "{:,.2f}".format(item.used_value).replace(",", "X").replace(".", ",").replace("X", ".") }}</td>
+          </tr>
+          {% else %}<tr><td colspan="3">Sem dados para os filtros.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+
+  <article class="panel table-panel">
+    <h2>Resumo diário</h2>
+    <div class="table-wrap daily-table">
+      <table>
+        <thead><tr><th>Data</th><th>Transações</th><th>Valor usado</th></tr></thead>
+        <tbody>
+          {% for item in daily|reverse %}
+          <tr>
+            <td>{{ item.day.strftime('%d/%m/%Y') if item.day.strftime else item.day }}</td>
+            <td>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</td>
+            <td>R$ {{ "{:,.2f}".format(item.used_value).replace(",", "X").replace(".", ",").replace("X", ".") }}</td>
+          </tr>
+          {% else %}<tr><td colspan="3">Sem dados para os filtros.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
+<p class="privacy-note">O painel não exibe dados pessoais de estudantes nem números de cartões.</p>
+{% endblock %}

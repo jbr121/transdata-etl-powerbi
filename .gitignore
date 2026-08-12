@@ -15,6 +15,7 @@ env/
 
 # Logs e debug
 logs/
+data/
 *.log
 debug-*.log
 

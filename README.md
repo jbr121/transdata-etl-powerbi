@@ -1,6 +1,6 @@
-# Pipeline Transdata → MySQL → Power BI
+# Pipeline Transdata → MySQL → Painel Web / Power BI
 
-Pipeline ETL em Python para extrair dados operacionais da API Atlas Transdata (OAuth 2.0), gravar em MySQL com **carga incremental** e alimentar dashboards no Power BI.
+Pipeline ETL em Python para extrair dados operacionais da API Atlas Transdata (OAuth 2.0), gravar em MySQL com **carga incremental** e disponibilizar indicadores no Power BI ou em painel web interno.
 
 Repo: https://github.com/jbr121/transdata-etl-powerbi
 
@@ -12,7 +12,7 @@ Repo: https://github.com/jbr121/transdata-etl-powerbi
                                          factos: INCREMENTAL
                                          cadastros: FULL
                                                     ▼
-[ Power BI Desktop ] ◄──── MySQL ──── [ db_transdata ]
+[ Power BI / Painel web ] ◄──── MySQL ──── [ db_transdata ]
 ```
 
 - Autenticação **OAuth 2.0** (`client_credentials`)
@@ -23,6 +23,7 @@ Repo: https://github.com/jbr121/transdata-etl-powerbi
 - Validação do `.env` antes de correr
 - Logs em `logs/etl_YYYYMMDD.log`
 - Script para agendar no Windows (`scripts/run_etl.bat`)
+- Painel web interno simples, com filtros e indicadores operacionais
 
 ## Dashboard (Power BI)
 
@@ -32,6 +33,19 @@ Página: **Visão Geral** — acessos diários, valor usado e comparativo por op
 
 > Print do dashboard em `docs/dashboard-visao-geral.jpg`.  
 > Guia: [`docs/POWERBI_PAGINA1.md`](docs/POWERBI_PAGINA1.md)
+
+## Painel web interno
+
+Para usuários que precisam apenas consultar os indicadores, o projeto inclui um painel web interno:
+
+- filtros por período e operadora;
+- filtros por tipo de cartão e produto;
+- transações, valor usado, viagens e operadoras ativas;
+- análise diária, por operadora e por tipo de cartão;
+- tabelas de resumo diário, operadoras e produtos mais utilizados;
+- acesso direto pelo navegador na rede interna.
+
+Guia de instalação e acesso pela rede da empresa: [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).
 
 ## Stack
 
@@ -43,6 +57,7 @@ Página: **Visão Geral** — acessos diários, valor usado e comparativo por op
 | MySQL | Armazenamento |
 | Power BI | Visualização |
 | python-dotenv | Configuração segura |
+| Flask + Waitress | Painel web interno |
 
 ## Como executar
 
@@ -77,19 +92,35 @@ Ou:
 
 Agendar diariamente: [`docs/AGENDAR_WINDOWS.md`](docs/AGENDAR_WINDOWS.md)
 
+### Painel web interno
+
+Depois de configurar `DASHBOARD_HOST` e `DASHBOARD_PORT` no `.env`:
+
+```bash
+.\scripts\run_dashboard.bat
+```
+
+Acesse `http://localhost:5050`. Para outros computadores da rede, veja [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).
+
 ## Estrutura
 
 ```text
 ├── main.py
+├── dashboard.py            # Painel web interno
 ├── requirements.txt
 ├── .env.example
-├── scripts/run_etl.bat
+├── scripts/
+│   ├── run_etl.bat
+│   └── run_dashboard.bat
 ├── sql/schema.sql
 ├── docs/
 │   ├── POWERBI_PAGINA1.md
 │   ├── AGENDAR_WINDOWS.md
+│   ├── PAINEL_WEB_INTERNO.md
 │   └── dashboard-visao-geral.jpg
-└── logs/                    # gerado em runtime (ignorado no Git)
+├── templates/               # Telas do painel
+├── static/                  # Estilos do painel
+└── logs/                    # Logs gerados em runtime
 ```
 
 ## Segurança

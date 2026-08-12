@@ -1,0 +1,89 @@
+# Painel web interno
+
+O painel substitui o uso diário do Power BI para consulta. Ele lê o MySQL já atualizado pelo ETL e não altera os dados.
+
+## Primeiro acesso
+
+1. Abra o `.env` local e adicione:
+
+```env
+DASHBOARD_HOST=0.0.0.0
+DASHBOARD_PORT=5050
+```
+
+2. Instale as dependências:
+
+```powershell
+pip install -r requirements.txt
+```
+
+3. Inicie:
+
+```powershell
+.\scripts\run_dashboard.bat
+```
+
+4. No PC servidor, abra `http://localhost:5050`.
+5. O painel abre diretamente, sem login.
+
+## Acesso por outro PC da empresa
+
+O PC que executa o MySQL e o painel deve ficar ligado. Descubra o IP local:
+
+```powershell
+ipconfig
+```
+
+Em outro computador da mesma rede, abra:
+
+```text
+http://IP_DO_PC_SERVIDOR:5050
+```
+
+Exemplo: `http://192.168.1.50:5050`
+
+## Liberar somente a rede local no Firewall
+
+Execute uma vez o PowerShell como administrador no PC servidor:
+
+```powershell
+.\scripts\enable_dashboard_firewall.ps1
+```
+
+O script lê a porta configurada no `.env` e libera apenas computadores da rede local.
+Não crie regra para internet pública e não redirecione a porta 5050 no roteador.
+
+## Segurança e dados visíveis
+
+O painel mostra apenas agregados operacionais:
+
+- transações;
+- valor usado;
+- viagens;
+- operadoras;
+- evolução diária;
+- categorias de cartão/produto.
+
+Ele não lê nem exibe a tabela de estudantes ou dados pessoais.
+
+Como não existe login, mantenha a regra do Firewall limitada a `LocalSubnet` e não exponha a porta 5050 para a internet.
+
+## Rotina
+
+1. O ETL agenda coleta diária às 06:00.
+2. O painel continua aberto no PC servidor.
+3. A equipe abre o link interno e filtra por operadora/período.
+
+## Iniciar automaticamente após reiniciar o PC
+
+Depois de confirmar que o painel abre corretamente, registre a tarefa de inicialização:
+
+```powershell
+.\scripts\register_dashboard_task.ps1
+```
+
+Ela cria a tarefa `Transdata Painel Web`, iniciada quando o usuário do PC servidor entra no Windows.
+
+## Logs
+
+Falhas do painel são gravadas em `logs/dashboard.log`.

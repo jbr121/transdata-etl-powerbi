@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Painel Transdata{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Início do painel operacional">
+      <span class="brand-logo"><img src="{{ url_for('static', filename='img/praiana-logo.png') }}" alt="Viação Praiana"></span>
+      <span class="brand-copy"><strong>Painel Operacional</strong><small>Indicadores de bilhetagem</small></span>
+    </a>
+    <span class="topbar-status"><i></i> Ambiente interno</span>
+  </header>
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+</body>
+</html>
