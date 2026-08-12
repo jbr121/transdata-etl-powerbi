@@ -60,6 +60,12 @@ def configurar_logging() -> None:
     os.makedirs(LOG_DIR, exist_ok=True)
     log_file = os.path.join(LOG_DIR, f"etl_{datetime.now():%Y%m%d}.log")
 
+    # A consola do Windows usa cp1252 e rebenta com acentos vindos da API.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
     logger.setLevel(logging.INFO)
     logger.handlers.clear()
 
@@ -117,7 +123,7 @@ def http_request(method: str, url: str, **kwargs) -> Optional[requests.Response]
             return res
         except requests.RequestException as e:
             if tentativa >= HTTP_RETRIES:
-                logger.error("Falha de rede após %s tentativas (%s): %s", HTTP_RETRIES, url, e)
+                logger.error("Falha de rede apos %s tentativas (%s): %s", HTTP_RETRIES, url, e)
                 return None
             espera = HTTP_RETRY_SLEEP * tentativa
             logger.warning(
@@ -218,7 +224,7 @@ def extrair_paginado(
 
     for pagina in range(1, MAX_PAGES + 1):
         if ancora in visto_ancoras:
-            logger.warning("Âncora repetida — encerrando.")
+            logger.warning("Ancora repetida - encerrando.")
             break
         visto_ancoras.add(ancora)
 
@@ -231,11 +237,11 @@ def extrair_paginado(
             timeout=60,
         )
         if res is None:
-            logger.error("Erro de rede na página %s — encerrando endpoint.", pagina)
+            logger.error("Erro de rede na pagina %s - encerrando endpoint.", pagina)
             break
 
         if res.status_code == 204:
-            logger.info("Sem conteúdo (204).")
+            logger.info("Sem conteudo (204).")
             break
 
         if res.status_code != 200:
@@ -248,11 +254,11 @@ def extrair_paginado(
             break
 
         todos.extend(lote)
-        logger.info("Página %s: +%s (total %s)", pagina, len(lote), len(todos))
+        logger.info("Pagina %s: +%s (total %s)", pagina, len(lote), len(todos))
 
         nova = _proxima_ancora(lote, campos_ancora, ancora)
         if nova == ancora:
-            logger.info("Âncora não avançou — fim.")
+            logger.info("Ancora nao avancou - fim.")
             break
         ancora = nova
         time.sleep(REQUEST_SLEEP)
@@ -561,7 +567,7 @@ def main() -> None:
     logger.info("TRANSDATA EXPORT -> MYSQL")
     logger.info("Sistema     : %s", SYSTEM_ID)
     logger.info("Operadores  : %s", ", ".join(OPERATOR_IDS))
-    logger.info("Âncora      : %s", DATA_INICIAL)
+    logger.info("Ancora      : %s", DATA_INICIAL)
     logger.info("Factos      : carga INCREMENTAL (janela de data)")
     logger.info("Cadastros   : carga FULL (replace)")
     logger.info("HTTP retries: %s", HTTP_RETRIES)
@@ -573,10 +579,10 @@ def main() -> None:
         sys.exit(1)
 
     for ep in ENDPOINTS_PAGINADOS:
-        logger.info("▶ %s", ep["nome"].upper())
+        logger.info("> %s", ep["nome"].upper())
         todos: list = []
         for op in OPERATOR_IDS:
-            logger.info("  · %s (%s)", op, OPERADORES.get(op, ""))
+            logger.info("  - %s (%s)", op, OPERADORES.get(op, ""))
             path_tpl = ep["path"]
 
             def build_url(date: str, _op=op, _path=path_tpl) -> str:
@@ -594,10 +600,10 @@ def main() -> None:
         )
 
     for ep in ENDPOINTS_CADASTRO:
-        logger.info("▶ CADASTRO: %s", ep["nome"].upper())
+        logger.info("> CADASTRO: %s", ep["nome"].upper())
         todos = []
         for op in OPERATOR_IDS:
-            logger.info("  · %s (%s)", op, OPERADORES.get(op, ""))
+            logger.info("  - %s (%s)", op, OPERADORES.get(op, ""))
             dados = extrair_cadastro(token, url_export(ep["path"], op))
             todos.extend(marcar_operador(dados, op))
         salvar_mysql_full(todos, ep["tabela"])

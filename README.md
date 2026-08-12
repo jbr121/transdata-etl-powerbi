@@ -22,7 +22,7 @@ Repo: https://github.com/jbr121/transdata-etl-powerbi
 - **Retry HTTP** automático (rede / 429 / 5xx)
 - Validação do `.env` antes de correr
 - Logs em `logs/etl_YYYYMMDD.log`
-- Script para agendar no Windows (`scripts/run_etl.bat`)
+- **Execução automática diária** (Agendador de Tarefas do Windows, 06:00)
 
 ## Dashboard (Power BI)
 
