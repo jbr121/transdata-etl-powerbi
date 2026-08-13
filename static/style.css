@@ -22,6 +22,9 @@ body { margin: 0; color: var(--ink); background: radial-gradient(circle at 90% -
 .brand-copy small { color: #a9c6d9; font-size: 12px; }
 .topbar-status { display: flex; align-items: center; gap: 8px; color: #c6d9e6; font-size: 12px; }
 .topbar-status i { width: 8px; height: 8px; border-radius: 50%; background: #42d392; box-shadow: 0 0 0 4px rgba(66,211,146,.14); }
+.topbar-actions { display: flex; align-items: center; gap: 16px; }
+.review-link { padding: 7px 11px; border: 1px solid rgba(198, 217, 230, .35); border-radius: 7px; color: #e8f3f9; font-size: 12px; font-weight: 700; text-decoration: none; transition: .18s; }
+.review-link:hover { border-color: var(--yellow); color: #fff4bc; background: rgba(255, 196, 0, .1); }
 .content { max-width: 1380px; margin: 0 auto; padding: 32px 28px 44px; }
 .page-heading { margin-bottom: 22px; }
 .page-heading h1 { margin: 2px 0 3px; font-size: clamp(25px, 3vw, 32px); letter-spacing: -.03em; }
@@ -75,19 +78,27 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
 .table-note, .privacy-note, .empty { color: var(--muted); font-size: 12px; }
 .table-note { margin: 12px 0 0; }
 .privacy-note { margin-top: 24px; text-align: center; }
+.review-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
+.anomaly-filters { grid-template-columns: repeat(7, minmax(110px, 1fr)) auto; }
+.anomaly-metrics .metric { border-top: 3px solid var(--yellow); }
+.alert-metric small { position: relative; z-index: 1; display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.review-notice { margin: -6px 0 20px; padding: 12px 14px; border: 1px solid #ffe090; border-radius: 10px; background: #fff9e6; color: #715500; font-size: 12px; }
 
 @media (max-width: 1050px) {
   .filters { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
+  .anomaly-filters { grid-template-columns: repeat(3, minmax(150px, 1fr)); }
 }
 @media (max-width: 720px) {
   .topbar { min-height: 72px; padding: 10px 18px; }
   .brand-logo { width: 124px; height: 42px; }
   .brand-logo img { width: 120px; max-height: 39px; }
   .brand-copy strong { font-size: 14px; }
-  .brand-copy small, .topbar-status { display: none; }
+  .brand-copy small, .topbar-status, .review-link { display: none; }
   .content { padding: 24px 14px 36px; }
   .filters, .grid-two { grid-template-columns: 1fr; }
+  .anomaly-filters { grid-template-columns: 1fr; }
   .filters-heading { align-items: start; flex-direction: column; }
   .quick-periods { width: 100%; }
   .period-button { flex: 1; }
+  .review-heading { align-items: start; flex-direction: column; }
 }

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Revisão estudantil | Painel Praiana{% endblock %}
+{% block content %}
+<section class="page-heading review-heading">
+  <div>
+    <p class="eyebrow">REVISÃO OPERACIONAL</p>
+    <h1>Alertas de cartões estudantis</h1>
+    <p>Indícios para análise humana. Um alerta não confirma fraude e não bloqueia nenhum cartão.</p>
+  </div>
+  <a class="secondary-button" href="{{ url_for('dashboard') }}">Voltar ao painel</a>
+</section>
+
+<form class="filters anomaly-filters" method="get">
+  <div class="filters-heading">
+    <div><span class="filters-icon">⌕</span><strong>Parâmetros da revisão</strong></div>
+    <div class="quick-periods" aria-label="Períodos rápidos">
+      <button type="button" class="period-button" data-days="7">7 dias</button>
+      <button type="button" class="period-button" data-days="30">30 dias</button>
+    </div>
+  </div>
+  <label>Operadora
+    <select name="operator_id">
+      <option value="">Todas</option>
+      {% for operator in operators %}
+      <option value="{{ operator.operatorid }}" {% if filters.operator_id == operator.operatorid %}selected{% endif %}>
+        {{ operator.operator_nome or operator.operatorid }}
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Data inicial<input type="date" name="start_date" value="{{ filters.start_date }}"></label>
+  <label>Data final<input type="date" name="end_date" value="{{ filters.end_date }}"></label>
+  <label>Hora inicial permitida<input type="number" name="start_hour" min="0" max="23" value="{{ filters.start_hour }}"></label>
+  <label>Hora final permitida<input type="number" name="end_hour" min="0" max="23" value="{{ filters.end_hour }}"></label>
+  <label>Repetição em até (min.)<input type="number" name="rapid_minutes" min="1" max="60" value="{{ filters.rapid_minutes }}"></label>
+  <label>Volume diário a partir de<input type="number" name="daily_limit" min="2" max="50" value="{{ filters.daily_limit }}"></label>
+  <button type="submit">Atualizar alertas</button>
+</form>
+
+<section class="metrics anomaly-metrics">
+  <article class="metric alert-metric"><span>Fora do horário</span><strong>{{ "{:,.0f}".format(totals.out_of_hours).replace(",", ".") }}</strong><small>Antes das {{ "%02d"|format(filters.start_hour) }}h ou após {{ "%02d"|format(filters.end_hour) }}h</small></article>
+  <article class="metric alert-metric"><span>Uso em fim de semana</span><strong>{{ "{:,.0f}".format(totals.weekend).replace(",", ".") }}</strong><small>Sábado ou domingo</small></article>
+  <article class="metric alert-metric"><span>Repetições rápidas</span><strong>{{ "{:,.0f}".format(totals.rapid_repeat).replace(",", ".") }}</strong><small>Até {{ filters.rapid_minutes }} minutos entre usos</small></article>
+  <article class="metric alert-metric"><span>Volume elevado</span><strong>{{ "{:,.0f}".format(totals.high_volume).replace(",", ".") }}</strong><small>{{ filters.daily_limit }} ou mais usos no mesmo dia</small></article>
+</section>
+
+<section class="review-notice">
+  <strong>Privacidade:</strong> os cartões são mascarados e dados de estudantes, como nome, documento e escola, não são exibidos.
+</section>
+
+<section class="grid-two">
+  <article class="panel table-panel">
+    <h2>Uso fora do horário configurado</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Cartão</th><th>Data e hora</th><th>Operadora</th><th>Produto</th></tr></thead>
+        <tbody>{% for row in alerts.out_of_hours %}
+          <tr><td>{{ row.card }}</td><td>{{ row.event_time }}</td><td>{{ row.operator_name }}</td><td>{{ row.product_name }}</td></tr>
+          {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+  <article class="panel table-panel">
+    <h2>Uso em fim de semana</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Cartão</th><th>Data e hora</th><th>Operadora</th><th>Produto</th></tr></thead>
+        <tbody>{% for row in alerts.weekend %}
+          <tr><td>{{ row.card }}</td><td>{{ row.event_time }}</td><td>{{ row.operator_name }}</td><td>{{ row.product_name }}</td></tr>
+          {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
+<section class="grid-two">
+  <article class="panel table-panel">
+    <h2>Validações muito próximas</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Cartão</th><th>Uso anterior</th><th>Novo uso</th><th>Intervalo</th></tr></thead>
+        <tbody>{% for row in alerts.rapid_repeat %}
+          <tr><td>{{ row.card }}</td><td>{{ row.previous_event }}</td><td>{{ row.event_time }}</td><td>{{ row.gap_seconds }} s</td></tr>
+          {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+  <article class="panel table-panel">
+    <h2>Volume diário acima do limite</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Cartão</th><th>Data</th><th>Operadora</th><th>Usos</th></tr></thead>
+        <tbody>{% for row in alerts.high_volume %}
+          <tr><td>{{ row.card }}</td><td>{{ row.event_day }}</td><td>{{ row.operator_name }}</td><td>{{ row.validations }}</td></tr>
+          {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
+<p class="privacy-note">A página mostra no máximo 100 ocorrências recentes de cada tipo de alerta. Limites devem ser revisados pela operação antes de qualquer medida.</p>
+{% endblock %}

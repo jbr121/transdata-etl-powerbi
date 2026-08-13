@@ -12,7 +12,10 @@
       <span class="brand-logo"><img src="{{ url_for('static', filename='img/praiana-logo.png') }}" alt="Viação Praiana"></span>
       <span class="brand-copy"><strong>Painel Operacional</strong><small>Indicadores de bilhetagem</small></span>
     </a>
-    <span class="topbar-status"><i></i> Ambiente interno</span>
+    <div class="topbar-actions">
+      <a class="review-link" href="{{ url_for('student_card_review') }}">Revisão estudantil</a>
+      <span class="topbar-status"><i></i> Ambiente interno</span>
+    </div>
   </header>
   <main class="content">
     {% block content %}{% endblock %}

@@ -8,7 +8,7 @@ nem dados pessoais de estudantes.
 import logging
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 from logging.handlers import RotatingFileHandler
 from time import monotonic
 from typing import Any
@@ -34,6 +34,7 @@ app = Flask(__name__)
 logger = logging.getLogger("transdata_dashboard")
 _engine = None
 _dashboard_cache: dict[tuple[str | None, ...], tuple[float, dict[str, Any]]] = {}
+_anomaly_cache: dict[tuple[str | int | None, ...], tuple[float, dict[str, Any]]] = {}
 
 READ_INDEXES = (
     # Dados vindos do pandas são TEXT; os prefixos evitam exceder 3072 bytes no MySQL.
@@ -70,14 +71,21 @@ def db_engine():
 
 
 def ensure_read_indexes() -> None:
-    """Creates non-unique indexes once to keep dashboard aggregation fast."""
+    """Creates non-unique indexes once without delaying the panel if MySQL is busy."""
     with db_engine().begin() as conn:
         for table, index_name, columns in READ_INDEXES:
             indexes = conn.execute(text(f"SHOW INDEX FROM `{table}`")).mappings().all()
             if any(index_data["Key_name"] == index_name for index_data in indexes):
                 continue
-            conn.execute(text(f"CREATE INDEX `{index_name}` ON `{table}` ({columns})"))
-            logger.info("Indice de leitura criado: %s.%s", table, index_name)
+            try:
+                conn.execute(text(f"CREATE INDEX `{index_name}` ON `{table}` ({columns})"))
+                logger.info("Indice de leitura criado: %s.%s", table, index_name)
+            except Exception:
+                logger.warning(
+                    "Indice %s.%s não criado agora porque o MySQL está ocupado.",
+                    table,
+                    index_name,
+                )
 
 
 def optional_date(value: str | None) -> str | None:
@@ -333,6 +341,142 @@ def query_dashboard(filters: dict[str, str | None]) -> dict[str, Any]:
     }
 
 
+def bounded_int(value: str | None, default: int, minimum: int, maximum: int) -> int:
+    """Returns a user-provided integer constrained to a safe operational range."""
+    try:
+        return max(minimum, min(int(value or default), maximum))
+    except ValueError:
+        return default
+
+
+def mask_card(card_serial: Any) -> str:
+    """Masks a physical card number before it reaches the browser or logs."""
+    value = str(card_serial or "").strip().rstrip(".0").replace(" ", "")
+    if len(value) >= 4:
+        return f"Cartão ••••{value[-4:]}"
+    return "Cartão mascarado"
+
+
+def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]:
+    """Returns operational alerts for review; it never joins student personal data."""
+    where = ["p.FamiliaID = 3", "a.NumSerie IS NOT NULL", "a.`Data` IS NOT NULL"]
+    params: dict[str, str | int] = {
+        "start_hour": filters["start_hour"],
+        "end_hour": filters["end_hour"],
+        "rapid_seconds": int(filters["rapid_minutes"]) * 60,
+        "daily_limit": filters["daily_limit"],
+    }
+    if filters["operator_id"]:
+        where.append("a.operatorid = :operator_id")
+        params["operator_id"] = str(filters["operator_id"])
+    if filters["start_date"]:
+        where.append("a.`Data` >= CONCAT(:start_date, 'T00:00:00')")
+        params["start_date"] = str(filters["start_date"])
+    if filters["end_date"]:
+        where.append("a.`Data` < CONCAT(DATE_ADD(:end_date, INTERVAL 1 DAY), 'T00:00:00')")
+        params["end_date"] = str(filters["end_date"])
+
+    base_cte = f"""
+        WITH student_access AS (
+            SELECT
+                a.NumSerie AS card_serial,
+                a.`Data` AS event_time,
+                COALESCE(a.operator_nome, a.operatorid) AS operator_name,
+                COALESCE(NULLIF(p.Descricao, ''), CONCAT('Produto ', a.ProdutoID)) AS product_name,
+                STR_TO_DATE(LEFT(REPLACE(a.`Data`, 'T', ' '), 19), '%Y-%m-%d %H:%i:%s') AS event_ts
+            FROM tb_acessos a
+            INNER JOIN tb_produtos p
+                ON p.operatorid = a.operatorid AND p.ProdutoID = a.ProdutoID
+            WHERE {' AND '.join(where)}
+        )
+    """
+
+    queries = {
+        "out_of_hours": f"""
+            {base_cte}
+            SELECT card_serial, event_time, operator_name, product_name,
+                   HOUR(event_ts) AS event_hour, COUNT(*) OVER() AS total_alerts
+            FROM student_access
+            WHERE event_ts IS NOT NULL
+              AND (HOUR(event_ts) < :start_hour OR HOUR(event_ts) > :end_hour)
+            ORDER BY event_ts DESC
+            LIMIT 100
+        """,
+        "weekend": f"""
+            {base_cte}
+            SELECT card_serial, event_time, operator_name, product_name,
+                   DAYNAME(event_ts) AS weekday_name, COUNT(*) OVER() AS total_alerts
+            FROM student_access
+            WHERE event_ts IS NOT NULL AND DAYOFWEEK(event_ts) IN (1, 7)
+            ORDER BY event_ts DESC
+            LIMIT 100
+        """,
+        "rapid_repeat": f"""
+            {base_cte},
+            sequenced AS (
+                SELECT *,
+                    LAG(event_ts) OVER (PARTITION BY card_serial ORDER BY event_ts) AS previous_event
+                FROM student_access
+                WHERE event_ts IS NOT NULL
+            )
+            SELECT card_serial, event_time, previous_event, operator_name, product_name,
+                   TIMESTAMPDIFF(SECOND, previous_event, event_ts) AS gap_seconds,
+                   COUNT(*) OVER() AS total_alerts
+            FROM sequenced
+            WHERE previous_event IS NOT NULL
+              AND TIMESTAMPDIFF(SECOND, previous_event, event_ts) BETWEEN 0 AND :rapid_seconds
+            ORDER BY event_ts DESC
+            LIMIT 100
+        """,
+        "high_volume": f"""
+            {base_cte},
+            daily_volume AS (
+                SELECT
+                    card_serial,
+                    DATE(event_ts) AS event_day,
+                    MAX(operator_name) AS operator_name,
+                    MAX(product_name) AS product_name,
+                    COUNT(*) AS validations
+                FROM student_access
+                WHERE event_ts IS NOT NULL
+                GROUP BY card_serial, DATE(event_ts)
+                HAVING COUNT(*) >= :daily_limit
+            )
+            SELECT *, COUNT(*) OVER() AS total_alerts
+            FROM daily_volume
+            ORDER BY validations DESC, event_day DESC
+            LIMIT 100
+        """,
+    }
+
+    with db_engine().connect() as conn:
+        operators = conn.execute(
+            text(
+                """
+                SELECT DISTINCT operatorid, operator_nome
+                FROM tb_acessos
+                WHERE operatorid IS NOT NULL
+                ORDER BY operator_nome
+                """
+            )
+        ).mappings().all()
+        alert_rows = {
+            name: [dict(row) for row in conn.execute(text(query), params).mappings().all()]
+            for name, query in queries.items()
+        }
+
+    totals = {
+        name: int(rows[0]["total_alerts"]) if rows else 0
+        for name, rows in alert_rows.items()
+    }
+    for rows in alert_rows.values():
+        for row in rows:
+            row["card"] = mask_card(row.pop("card_serial", None))
+            row.pop("total_alerts", None)
+
+    return {"operators": operators, "alerts": alert_rows, "totals": totals}
+
+
 @app.get("/")
 def dashboard():
     filters = {
@@ -354,6 +498,33 @@ def dashboard():
         logger.exception("Erro ao consultar dashboard")
         return render_template("error.html", message=f"Não foi possível consultar o MySQL: {exc}"), 500
     return render_template("dashboard.html", filters=filters, **data)
+
+
+@app.get("/revisao-cartao-estudante")
+def student_card_review():
+    today = date.today()
+    filters: dict[str, str | int | None] = {
+        "operator_id": request.args.get("operator_id") or None,
+        "start_date": optional_date(request.args.get("start_date"))
+        or (today - timedelta(days=7)).isoformat(),
+        "end_date": optional_date(request.args.get("end_date")) or today.isoformat(),
+        "start_hour": bounded_int(request.args.get("start_hour"), 5, 0, 23),
+        "end_hour": bounded_int(request.args.get("end_hour"), 23, 0, 23),
+        "rapid_minutes": bounded_int(request.args.get("rapid_minutes"), 5, 1, 60),
+        "daily_limit": bounded_int(request.args.get("daily_limit"), 8, 2, 50),
+    }
+    cache_key = tuple(filters.values())
+    try:
+        cached = _anomaly_cache.get(cache_key)
+        if cached and monotonic() - cached[0] < CACHE_SECONDS:
+            data = cached[1]
+        else:
+            data = query_student_alerts(filters)
+            _anomaly_cache[cache_key] = (monotonic(), data)
+    except Exception as exc:
+        logger.exception("Erro ao consultar alertas de cartões estudantis")
+        return render_template("error.html", message=f"Não foi possível consultar os alertas: {exc}"), 500
+    return render_template("student_card_review.html", filters=filters, **data)
 
 
 def main() -> None:
