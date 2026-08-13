@@ -45,7 +45,7 @@
 </section>
 
 <section class="review-notice">
-  <strong>Ambiente interno:</strong> o número do cartão é exibido para análise operacional. Restrinja o acesso à rede local e ao time autorizado.
+  <strong>Ambiente interno:</strong> exibimos a série interna do cartão (campo <code>NumSerie</code> da bilhetagem), não o número impresso. A API de acessos não fornece o número físico nem o nome do portador.
 </section>
 
 <section class="grid-two">
@@ -53,7 +53,7 @@
     <h2>Uso fora do horário configurado</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Cartão</th><th>Data e hora</th><th>Operadora</th><th>Produto</th></tr></thead>
+        <thead><tr><th>Série do cartão</th><th>Data e hora</th><th>Operadora</th><th>Produto</th></tr></thead>
         <tbody>{% for row in alerts.out_of_hours %}
           <tr><td>{{ row.card }}</td><td>{{ row.event_time }}</td><td>{{ row.operator_name }}</td><td>{{ row.product_name }}</td></tr>
           {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
@@ -65,7 +65,7 @@
     <h2>Uso em fim de semana</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Cartão</th><th>Data e hora</th><th>Operadora</th><th>Produto</th></tr></thead>
+        <thead><tr><th>Série do cartão</th><th>Data e hora</th><th>Operadora</th><th>Produto</th></tr></thead>
         <tbody>{% for row in alerts.weekend %}
           <tr><td>{{ row.card }}</td><td>{{ row.event_time }}</td><td>{{ row.operator_name }}</td><td>{{ row.product_name }}</td></tr>
           {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
@@ -80,7 +80,7 @@
     <h2>Validações muito próximas</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Cartão</th><th>Uso anterior</th><th>Novo uso</th><th>Intervalo</th></tr></thead>
+        <thead><tr><th>Série do cartão</th><th>Uso anterior</th><th>Novo uso</th><th>Intervalo</th></tr></thead>
         <tbody>{% for row in alerts.rapid_repeat %}
           <tr><td>{{ row.card }}</td><td>{{ row.previous_event }}</td><td>{{ row.event_time }}</td><td>{{ row.gap_seconds }} s</td></tr>
           {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
@@ -92,7 +92,7 @@
     <h2>Volume diário acima do limite</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Cartão</th><th>Data</th><th>Operadora</th><th>Usos</th></tr></thead>
+        <thead><tr><th>Série do cartão</th><th>Data</th><th>Operadora</th><th>Usos</th></tr></thead>
         <tbody>{% for row in alerts.high_volume %}
           <tr><td>{{ row.card }}</td><td>{{ row.event_day }}</td><td>{{ row.operator_name }}</td><td>{{ row.validations }}</td></tr>
           {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
