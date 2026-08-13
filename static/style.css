@@ -79,10 +79,22 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
 .table-note { margin: 12px 0 0; }
 .privacy-note { margin-top: 24px; text-align: center; }
 .review-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
-.anomaly-filters { grid-template-columns: repeat(7, minmax(110px, 1fr)) auto; }
+.heading-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.anomaly-filters { grid-template-columns: repeat(4, minmax(110px, 1fr)) auto; }
 .anomaly-metrics .metric { border-top: 3px solid var(--yellow); }
 .alert-metric small { position: relative; z-index: 1; display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
 .review-notice { margin: -6px 0 20px; padding: 12px 14px; border: 1px solid #ffe090; border-radius: 10px; background: #fff9e6; color: #715500; font-size: 12px; }
+.status-form { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.status-form select, .status-form button { min-height: 32px; width: auto; padding: 4px 8px; font-size: 12px; }
+.level-alto { color: #b42318; font-weight: 800; }
+.level-medio { color: #b54708; font-weight: 800; }
+.level-baixo { color: var(--green); font-weight: 800; }
+.left-table td:not(:first-child), .left-table th:not(:first-child) { text-align: left; }
+.heat-wrap { overflow-x: auto; }
+.heat-grid { min-width: 720px; display: grid; gap: 4px; }
+.heat-row { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 3px; align-items: center; }
+.heat-row b, .heat-row small { color: var(--muted); font-size: 10px; }
+.heat-row i { display: block; height: 16px; border-radius: 3px; background: #0879bd; }
 
 @media (max-width: 1050px) {
   .filters { grid-template-columns: repeat(3, minmax(150px, 1fr)); }

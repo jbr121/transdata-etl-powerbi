@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Saúde do ETL | Painel Praiana{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">MONITORAMENTO</p>
+    <h1>Saúde da coleta</h1>
+    <p>Último acesso gravado por operadora e presença do log diário do ETL. Verificado em {{ checked_at }}.</p>
+  </div>
+</section>
+
+<section class="metrics">
+  <article class="metric"><span>Log de hoje</span><strong>{{ "Sim" if etl_log_exists else "Não" }}</strong><small>{{ etl_log_name }}</small></article>
+  <article class="metric"><span>Operadoras com atraso</span><strong>{{ operators|selectattr('stale')|list|length }}</strong><small>Sem dados há 2 dias ou mais</small></article>
+</section>
+
+<section class="panel table-panel">
+  <h2>Última coleta por operadora</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Operadora</th><th>Último evento</th><th>Transações totais</th><th>Situação</th></tr></thead>
+      <tbody>
+        {% for item in operators %}
+        <tr>
+          <td>{{ item.operator_name or item.operatorid }}</td>
+          <td>{{ item.last_event or '-' }}</td>
+          <td>{{ "{:,.0f}".format(item.transactions).replace(",", ".") }}</td>
+          <td>{% if item.stale %}<span class="level-alto">Atrasada</span>{% else %}<span class="level-baixo">Atualizada</span>{% endif %}</td>
+        </tr>
+        {% else %}<tr><td colspan="4">Sem dados no MySQL.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="table-note">A Praiana Itapema (ITJ-3) já apresentou coleta incompleta. Se ficar atrasada, rode o ETL manualmente e confira o log.</p>
+</section>
+{% endblock %}

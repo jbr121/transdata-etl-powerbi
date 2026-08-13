@@ -5,21 +5,26 @@ O painel apenas lê o MySQL alimentado por main.py. Não expõe a API Transdata
 nem dados pessoais de estudantes.
 """
 
+import csv
+import io
 import logging
 import os
+import sqlite3
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 from time import monotonic
 from typing import Any
 
 from dotenv import load_dotenv
-from flask import Flask, render_template, request
+from flask import Flask, Response, redirect, render_template, request, url_for
 from sqlalchemy import create_engine, text
 from waitress import serve
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(BASE_DIR, "logs")
+DATA_DIR = os.path.join(BASE_DIR, "data")
+REVIEW_DB = os.path.join(DATA_DIR, "reviews.sqlite")
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
@@ -35,6 +40,24 @@ logger = logging.getLogger("transdata_dashboard")
 _engine = None
 _dashboard_cache: dict[tuple[str | None, ...], tuple[float, dict[str, Any]]] = {}
 _anomaly_cache: dict[tuple[str | int | None, ...], tuple[float, dict[str, Any]]] = {}
+_ops_cache: dict[tuple[str | None, ...], tuple[float, dict[str, Any]]] = {}
+
+RISK_WEIGHTS = {
+    "out_of_hours": 2,
+    "weekend": 1,
+    "rapid_repeat": 3,
+    "high_volume": 4,
+    "many_shifts": 3,
+    "weekend_only": 4,
+}
+ALERT_LABELS = {
+    "out_of_hours": "Fora do horario",
+    "weekend": "Fim de semana",
+    "rapid_repeat": "Repeticao rapida",
+    "high_volume": "Volume elevado",
+    "many_shifts": "Muitos turnos",
+    "weekend_only": "So fim de semana",
+}
 
 READ_INDEXES = (
     # Dados vindos do pandas são TEXT; os prefixos evitam exceder 3072 bytes no MySQL.
@@ -350,11 +373,90 @@ def bounded_int(value: str | None, default: int, minimum: int, maximum: int) -> 
 
 
 def format_card(card_serial: Any) -> str:
-    """Normalizes the physical card number for internal display."""
+    """Normalizes the internal card serial for display."""
     value = str(card_serial or "").strip()
     if value.endswith(".0"):
         value = value[:-2]
     return value or "Sem numero"
+
+
+def event_ts_sql(alias: str = "a") -> str:
+    return (
+        f"STR_TO_DATE(LEFT(REPLACE({alias}.`Data`, 'T', ' '), 19), '%Y-%m-%d %H:%i:%s')"
+    )
+
+
+def review_connection() -> sqlite3.Connection:
+    os.makedirs(DATA_DIR, exist_ok=True)
+    conn = sqlite3.connect(REVIEW_DB)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS card_reviews (
+            kind TEXT NOT NULL,
+            card TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pendente',
+            note TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (kind, card)
+        )
+        """
+    )
+    conn.commit()
+    return conn
+
+
+def load_review_status(kind: str) -> dict[str, str]:
+    with review_connection() as conn:
+        rows = conn.execute(
+            "SELECT card, status FROM card_reviews WHERE kind = ?", (kind,)
+        ).fetchall()
+    return {card: status for card, status in rows}
+
+
+def save_review_status(kind: str, card: str, status: str) -> None:
+    allowed = {"pendente", "revisado", "ignorado", "suspeito"}
+    if status not in allowed:
+        status = "pendente"
+    with review_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO card_reviews (kind, card, status, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(kind, card) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
+            """,
+            (kind, card, status, datetime.now().isoformat(timespec="seconds")),
+        )
+        conn.commit()
+
+
+def build_risk_ranking(alerts: dict[str, list[dict[str, Any]]], reviews: dict[str, str]) -> list[dict[str, Any]]:
+    scores: dict[str, dict[str, Any]] = {}
+    for alert_type, rows in alerts.items():
+        weight = RISK_WEIGHTS.get(alert_type, 1)
+        for row in rows:
+            card = row["card"]
+            item = scores.setdefault(
+                card,
+                {
+                    "card": card,
+                    "score": 0,
+                    "flags": set(),
+                    "operator_name": row.get("operator_name") or "",
+                },
+            )
+            item["score"] += weight
+            item["flags"].add(ALERT_LABELS.get(alert_type, alert_type))
+    ranking = sorted(scores.values(), key=lambda item: (-item["score"], item["card"]))[:50]
+    for item in ranking:
+        item["flags"] = ", ".join(sorted(item["flags"]))
+        item["status"] = reviews.get(item["card"], "pendente")
+        if item["score"] >= 10:
+            item["level"] = "Alto"
+        elif item["score"] >= 5:
+            item["level"] = "Medio"
+        else:
+            item["level"] = "Baixo"
+    return ranking
 
 
 def query_card_alerts(filters: dict[str, str | int | None], family_id: int) -> dict[str, Any]:
@@ -366,6 +468,7 @@ def query_card_alerts(filters: dict[str, str | int | None], family_id: int) -> d
         "end_hour": filters["end_hour"],
         "rapid_seconds": int(filters["rapid_minutes"]) * 60,
         "daily_limit": filters["daily_limit"],
+        "shift_limit": filters["shift_limit"],
     }
     if filters["operator_id"]:
         where.append("a.operatorid = :operator_id")
@@ -381,10 +484,11 @@ def query_card_alerts(filters: dict[str, str | int | None], family_id: int) -> d
         WITH card_access AS (
             SELECT
                 a.NumSerie AS card_serial,
+                a.TurnoID AS shift_id,
                 a.`Data` AS event_time,
                 COALESCE(a.operator_nome, a.operatorid) AS operator_name,
                 COALESCE(NULLIF(p.Descricao, ''), CONCAT('Produto ', a.ProdutoID)) AS product_name,
-                STR_TO_DATE(LEFT(REPLACE(a.`Data`, 'T', ' '), 19), '%Y-%m-%d %H:%i:%s') AS event_ts
+                {event_ts_sql("a")} AS event_ts
             FROM tb_acessos a
             INNER JOIN tb_produtos p
                 ON p.operatorid = a.operatorid AND p.ProdutoID = a.ProdutoID
@@ -448,6 +552,44 @@ def query_card_alerts(filters: dict[str, str | int | None], family_id: int) -> d
             ORDER BY validations DESC, event_day DESC
             LIMIT 100
         """,
+        "many_shifts": f"""
+            {base_cte},
+            shift_volume AS (
+                SELECT
+                    card_serial,
+                    DATE(event_ts) AS event_day,
+                    MAX(operator_name) AS operator_name,
+                    MAX(product_name) AS product_name,
+                    COUNT(DISTINCT shift_id) AS shifts
+                FROM card_access
+                WHERE event_ts IS NOT NULL AND shift_id IS NOT NULL
+                GROUP BY card_serial, DATE(event_ts)
+                HAVING COUNT(DISTINCT shift_id) >= :shift_limit
+            )
+            SELECT *, COUNT(*) OVER() AS total_alerts
+            FROM shift_volume
+            ORDER BY shifts DESC, event_day DESC
+            LIMIT 100
+        """,
+        "weekend_only": f"""
+            {base_cte},
+            card_stats AS (
+                SELECT
+                    card_serial,
+                    MAX(operator_name) AS operator_name,
+                    MAX(product_name) AS product_name,
+                    SUM(CASE WHEN DAYOFWEEK(event_ts) IN (1, 7) THEN 1 ELSE 0 END) AS weekend_uses,
+                    SUM(CASE WHEN DAYOFWEEK(event_ts) NOT IN (1, 7) THEN 1 ELSE 0 END) AS weekday_uses
+                FROM card_access
+                WHERE event_ts IS NOT NULL
+                GROUP BY card_serial
+            )
+            SELECT *, COUNT(*) OVER() AS total_alerts
+            FROM card_stats
+            WHERE weekend_uses > 0 AND weekday_uses = 0
+            ORDER BY weekend_uses DESC
+            LIMIT 100
+        """,
     }
 
     with db_engine().connect() as conn:
@@ -476,6 +618,165 @@ def query_card_alerts(filters: dict[str, str | int | None], family_id: int) -> d
             row.pop("total_alerts", None)
 
     return {"operators": operators, "alerts": alert_rows, "totals": totals}
+
+
+def query_operations(filters: dict[str, str | None]) -> dict[str, Any]:
+    """Returns operational analytics: heatmap, hourly revenue, drops and lines."""
+    access_filter, access_params = filter_sql(
+        "a", "a.`Data`", filters["operator_id"], filters["start_date"], filters["end_date"]
+    )
+    ts = event_ts_sql("a")
+    with db_engine().connect() as conn:
+        operators = conn.execute(
+            text(
+                """
+                SELECT DISTINCT operatorid, operator_nome
+                FROM tb_acessos
+                WHERE operatorid IS NOT NULL
+                ORDER BY operator_nome
+                """
+            )
+        ).mappings().all()
+        heatmap = conn.execute(
+            text(
+                f"""
+                SELECT DAYOFWEEK({ts}) AS weekday, HOUR({ts}) AS hour, COUNT(*) AS total
+                FROM tb_acessos a
+                WHERE {ts} IS NOT NULL {access_filter}
+                GROUP BY DAYOFWEEK({ts}), HOUR({ts})
+                """
+            ),
+            access_params,
+        ).mappings().all()
+        hourly = conn.execute(
+            text(
+                f"""
+                SELECT
+                    HOUR({ts}) AS hour,
+                    COUNT(*) AS transactions,
+                    COALESCE(SUM(a.ValorUsado), 0) AS used_value
+                FROM tb_acessos a
+                WHERE {ts} IS NOT NULL {access_filter}
+                GROUP BY HOUR({ts})
+                ORDER BY hour
+                """
+            ),
+            access_params,
+        ).mappings().all()
+        daily = conn.execute(
+            text(
+                f"""
+                SELECT DATE({ts}) AS day, COUNT(*) AS total
+                FROM tb_acessos a
+                WHERE {ts} IS NOT NULL {access_filter}
+                GROUP BY DATE({ts})
+                ORDER BY day
+                """
+            ),
+            access_params,
+        ).mappings().all()
+        try:
+            lines = conn.execute(
+                text(
+                    f"""
+                    SELECT
+                        COALESCE(NULLIF(l.Nome, ''), CONCAT('Linha ', t.LinhaID)) AS name,
+                        COUNT(*) AS total
+                    FROM tb_acessos a
+                    INNER JOIN tb_turnos t
+                        ON t.operatorid = a.operatorid AND t.TurnoID = a.TurnoID
+                    LEFT JOIN tb_linhas l
+                        ON l.operatorid = t.operatorid AND l.LinhaID = t.LinhaID
+                    WHERE {ts} IS NOT NULL {access_filter}
+                    GROUP BY name
+                    ORDER BY total DESC
+                    LIMIT 12
+                    """
+                ),
+                access_params,
+            ).mappings().all()
+        except Exception:
+            logger.exception("Consulta de linhas indisponivel")
+            lines = []
+
+    weekday_names = ["", "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"]
+    heat_lookup = {(int(row["weekday"]), int(row["hour"])): int(row["total"]) for row in heatmap}
+    heat_max = max(heat_lookup.values(), default=1)
+    heat_grid = [
+        {
+            "label": weekday_names[weekday],
+            "cells": [
+                {
+                    "hour": hour,
+                    "total": heat_lookup.get((weekday, hour), 0),
+                    "intensity": round(heat_lookup.get((weekday, hour), 0) / heat_max * 100, 1),
+                }
+                for hour in range(24)
+            ],
+        }
+        for weekday in range(1, 8)
+    ]
+
+    daily_rows = [dict(row) for row in daily]
+    drops = []
+    for index, row in enumerate(daily_rows):
+        previous = [item["total"] for item in daily_rows[max(0, index - 7):index]]
+        if len(previous) < 3:
+            continue
+        average = sum(previous) / len(previous)
+        if average >= 50 and row["total"] < average * 0.5:
+            drops.append(
+                {
+                    **row,
+                    "average": round(average, 0),
+                    "drop": round((1 - row["total"] / average) * 100, 1),
+                }
+            )
+
+    return {
+        "operators": operators,
+        "heat_grid": heat_grid,
+        "hourly": hourly,
+        "drops": drops,
+        "lines": lines,
+    }
+
+
+def query_health() -> dict[str, Any]:
+    """Checks last collected data per operator and today's ETL log."""
+    with db_engine().connect() as conn:
+        operators = conn.execute(
+            text(
+                """
+                SELECT
+                    operatorid,
+                    MAX(operator_nome) AS operator_name,
+                    MAX(a.`Data`) AS last_event,
+                    COUNT(*) AS transactions
+                FROM tb_acessos a
+                GROUP BY operatorid
+                ORDER BY operator_name
+                """
+            )
+        ).mappings().all()
+    today_log = os.path.join(LOG_DIR, f"etl_{date.today():%Y%m%d}.log")
+    freshness = []
+    now = datetime.utcnow()
+    for row in operators:
+        last_event = str(row["last_event"] or "")
+        stale = True
+        try:
+            parsed = datetime.fromisoformat(last_event.replace("Z", "+00:00")).replace(tzinfo=None)
+            stale = (now - parsed).days >= 2
+        except ValueError:
+            parsed = None
+        freshness.append({**dict(row), "stale": stale, "parsed": parsed})
+    return {
+        "operators": freshness,
+        "etl_log_exists": os.path.isfile(today_log),
+        "etl_log_name": os.path.basename(today_log),
+        "checked_at": datetime.now().isoformat(timespec="seconds"),
+    }
 
 
 @app.get("/")
@@ -519,10 +820,9 @@ CARD_REVIEWS = {
 }
 
 
-def render_card_review(kind: str):
-    review = CARD_REVIEWS[kind]
+def review_filters() -> dict[str, str | int | None]:
     today = date.today()
-    filters: dict[str, str | int | None] = {
+    return {
         "operator_id": request.args.get("operator_id") or None,
         "start_date": optional_date(request.args.get("start_date"))
         or (today - timedelta(days=7)).isoformat(),
@@ -531,19 +831,32 @@ def render_card_review(kind: str):
         "end_hour": bounded_int(request.args.get("end_hour"), 23, 0, 23),
         "rapid_minutes": bounded_int(request.args.get("rapid_minutes"), 5, 1, 60),
         "daily_limit": bounded_int(request.args.get("daily_limit"), 8, 2, 50),
+        "shift_limit": bounded_int(request.args.get("shift_limit"), 4, 2, 20),
     }
+
+
+def load_review_page(kind: str) -> dict[str, Any]:
+    review = CARD_REVIEWS[kind]
+    filters = review_filters()
     cache_key = (kind, *filters.values())
+    cached = _anomaly_cache.get(cache_key)
+    if cached and monotonic() - cached[0] < CACHE_SECONDS:
+        data = cached[1]
+    else:
+        data = query_card_alerts(filters, review["family_id"])
+        _anomaly_cache[cache_key] = (monotonic(), data)
+    reviews = load_review_status(kind)
+    ranking = build_risk_ranking(data["alerts"], reviews)
+    return {"filters": filters, "review": review, "ranking": ranking, **data}
+
+
+def render_card_review(kind: str):
     try:
-        cached = _anomaly_cache.get(cache_key)
-        if cached and monotonic() - cached[0] < CACHE_SECONDS:
-            data = cached[1]
-        else:
-            data = query_card_alerts(filters, review["family_id"])
-            _anomaly_cache[cache_key] = (monotonic(), data)
+        payload = load_review_page(kind)
     except Exception as exc:
         logger.exception("Erro ao consultar alertas de cartoes %s", kind)
         return render_template("error.html", message=f"Não foi possível consultar os alertas: {exc}"), 500
-    return render_template("card_review.html", filters=filters, review=review, **data)
+    return render_template("card_review.html", kind=kind, **payload)
 
 
 @app.get("/revisao-cartao-estudante")
@@ -554,6 +867,82 @@ def student_card_review():
 @app.get("/revisao-cartao-idoso")
 def elderly_card_review():
     return render_card_review("idoso")
+
+
+@app.post("/revisao/<kind>/status")
+def update_review_status(kind: str):
+    if kind not in CARD_REVIEWS:
+        return redirect(url_for("dashboard"))
+    save_review_status(kind, request.form.get("card", "").strip(), request.form.get("status", "pendente"))
+    endpoint = CARD_REVIEWS[kind]["endpoint"]
+    return redirect(url_for(endpoint, **{key: value for key, value in request.args.items() if value}))
+
+
+@app.get("/revisao/<kind>/exportar.csv")
+def export_review_csv(kind: str):
+    if kind not in CARD_REVIEWS:
+        return redirect(url_for("dashboard"))
+    try:
+        payload = load_review_page(kind)
+    except Exception as exc:
+        logger.exception("Erro ao exportar alertas %s", kind)
+        return render_template("error.html", message=f"Não foi possível exportar os alertas: {exc}"), 500
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(["tipo", "serie", "data", "operadora", "produto", "detalhe", "score", "status"])
+    ranking = {item["card"]: item for item in payload["ranking"]}
+    for alert_type, rows in payload["alerts"].items():
+        for row in rows:
+            writer.writerow(
+                [
+                    ALERT_LABELS.get(alert_type, alert_type),
+                    row.get("card", ""),
+                    row.get("event_time") or row.get("event_day") or "",
+                    row.get("operator_name") or "",
+                    row.get("product_name") or "",
+                    row.get("gap_seconds") or row.get("validations") or row.get("shifts") or row.get("weekend_uses") or "",
+                    ranking.get(row.get("card"), {}).get("score", ""),
+                    ranking.get(row.get("card"), {}).get("status", "pendente"),
+                ]
+            )
+    filename = f"alertas-{kind}-{date.today().isoformat()}.csv"
+    return Response(
+        output.getvalue().encode("utf-8-sig"),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+@app.get("/operacao")
+def operations():
+    today = date.today()
+    filters = {
+        "operator_id": request.args.get("operator_id") or None,
+        "start_date": optional_date(request.args.get("start_date")) or (today - timedelta(days=7)).isoformat(),
+        "end_date": optional_date(request.args.get("end_date")) or today.isoformat(),
+    }
+    cache_key = tuple(filters.values())
+    try:
+        cached = _ops_cache.get(cache_key)
+        if cached and monotonic() - cached[0] < CACHE_SECONDS:
+            data = cached[1]
+        else:
+            data = query_operations(filters)
+            _ops_cache[cache_key] = (monotonic(), data)
+    except Exception as exc:
+        logger.exception("Erro ao consultar operacao")
+        return render_template("error.html", message=f"Não foi possível consultar a operação: {exc}"), 500
+    return render_template("operations.html", filters=filters, **data)
+
+
+@app.get("/saude-etl")
+def health():
+    try:
+        data = query_health()
+    except Exception as exc:
+        logger.exception("Erro ao consultar saude do ETL")
+        return render_template("error.html", message=f"Não foi possível consultar a saúde do ETL: {exc}"), 500
+    return render_template("health.html", **data)
 
 
 def main() -> None:

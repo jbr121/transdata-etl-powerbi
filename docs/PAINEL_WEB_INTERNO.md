@@ -73,6 +73,12 @@ Como não existe login, mantenha a regra do Firewall limitada a `LocalSubnet` e 
 1. O ETL agenda coleta diária às 06:00.
 2. O painel continua aberto no PC servidor.
 3. A equipe abre o link interno e filtra por operadora/período.
+4. Páginas extras:
+   - `http://localhost:5050/operacao`
+   - `http://localhost:5050/revisao-cartao-estudante`
+   - `http://localhost:5050/revisao-cartao-idoso`
+   - `http://localhost:5050/saude-etl`
+5. Resumo diário: `.\scripts\run_daily_summary.bat` (grava `logs/resumo_YYYYMMDD.txt`).
 
 ## Iniciar automaticamente após reiniciar o PC
 

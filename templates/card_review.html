@@ -7,7 +7,10 @@
     <h1>{{ review.title }}</h1>
     <p>{{ review.subtitle }} Um alerta não confirma fraude e não bloqueia nenhum cartão.</p>
   </div>
-  <a class="secondary-button" href="{{ url_for('dashboard') }}">Voltar ao painel</a>
+  <div class="heading-actions">
+    <a class="secondary-button" href="{{ url_for('export_review_csv', kind=kind) }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}">Exportar CSV</a>
+    <a class="secondary-button" href="{{ url_for('dashboard') }}">Voltar ao painel</a>
+  </div>
 </section>
 
 <form class="filters anomaly-filters" method="get">
@@ -34,6 +37,7 @@
   <label>Hora final permitida<input type="number" name="end_hour" min="0" max="23" value="{{ filters.end_hour }}"></label>
   <label>Repetição em até (min.)<input type="number" name="rapid_minutes" min="1" max="60" value="{{ filters.rapid_minutes }}"></label>
   <label>Volume diário a partir de<input type="number" name="daily_limit" min="2" max="50" value="{{ filters.daily_limit }}"></label>
+  <label>Turnos no mesmo dia a partir de<input type="number" name="shift_limit" min="2" max="20" value="{{ filters.shift_limit }}"></label>
   <button type="submit">Atualizar alertas</button>
 </form>
 
@@ -42,10 +46,45 @@
   <article class="metric alert-metric"><span>Uso em fim de semana</span><strong>{{ "{:,.0f}".format(totals.weekend).replace(",", ".") }}</strong><small>Sábado ou domingo</small></article>
   <article class="metric alert-metric"><span>Repetições rápidas</span><strong>{{ "{:,.0f}".format(totals.rapid_repeat).replace(",", ".") }}</strong><small>Até {{ filters.rapid_minutes }} minutos entre usos</small></article>
   <article class="metric alert-metric"><span>Volume elevado</span><strong>{{ "{:,.0f}".format(totals.high_volume).replace(",", ".") }}</strong><small>{{ filters.daily_limit }} ou mais usos no mesmo dia</small></article>
+  <article class="metric alert-metric"><span>Muitos turnos</span><strong>{{ "{:,.0f}".format(totals.many_shifts).replace(",", ".") }}</strong><small>{{ filters.shift_limit }} ou mais turnos no mesmo dia</small></article>
+  <article class="metric alert-metric"><span>Só fim de semana</span><strong>{{ "{:,.0f}".format(totals.weekend_only).replace(",", ".") }}</strong><small>Sem uso em dia útil no período</small></article>
 </section>
 
 <section class="review-notice">
   <strong>Ambiente interno:</strong> exibimos a série interna do cartão (campo <code>NumSerie</code> da bilhetagem), não o número impresso. A API de acessos não fornece o número físico nem o nome do portador.
+</section>
+
+<section class="panel table-panel">
+  <h2>Ranking de risco</h2>
+  <p class="table-note">Score soma os tipos de alerta. Marque a série após a revisão humana.</p>
+  <div class="table-wrap">
+    <table class="left-table">
+      <thead><tr><th>Série</th><th>Score</th><th>Nível</th><th>Alertas</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for item in ranking %}
+        <tr>
+          <td>{{ item.card }}</td>
+          <td>{{ item.score }}</td>
+          <td><span class="level-{{ item.level|lower }}">{{ item.level }}</span></td>
+          <td>{{ item.flags }}</td>
+          <td>
+            <form class="status-form" method="post" action="{{ url_for('update_review_status', kind=kind) }}">
+              <input type="hidden" name="card" value="{{ item.card }}">
+              <select name="status">
+                <option value="pendente" {% if item.status == 'pendente' %}selected{% endif %}>Pendente</option>
+                <option value="revisado" {% if item.status == 'revisado' %}selected{% endif %}>Revisado</option>
+                <option value="ignorado" {% if item.status == 'ignorado' %}selected{% endif %}>Ignorado</option>
+                <option value="suspeito" {% if item.status == 'suspeito' %}selected{% endif %}>Suspeito</option>
+              </select>
+              <button type="submit">Salvar</button>
+            </form>
+          </td>
+          <td>{{ item.operator_name }}</td>
+        </tr>
+        {% else %}<tr><td colspan="6">Nenhum alerta no período.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section class="grid-two">
@@ -95,6 +134,33 @@
         <thead><tr><th>Série do cartão</th><th>Data</th><th>Operadora</th><th>Usos</th></tr></thead>
         <tbody>{% for row in alerts.high_volume %}
           <tr><td>{{ row.card }}</td><td>{{ row.event_day }}</td><td>{{ row.operator_name }}</td><td>{{ row.validations }}</td></tr>
+          {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
+<section class="grid-two">
+  <article class="panel table-panel">
+    <h2>Muitos turnos no mesmo dia</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Série do cartão</th><th>Data</th><th>Operadora</th><th>Turnos</th></tr></thead>
+        <tbody>{% for row in alerts.many_shifts %}
+          <tr><td>{{ row.card }}</td><td>{{ row.event_day }}</td><td>{{ row.operator_name }}</td><td>{{ row.shifts }}</td></tr>
+          {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+  <article class="panel table-panel">
+    <h2>Séries usadas só no fim de semana</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Série do cartão</th><th>Operadora</th><th>Produto</th><th>Usos</th></tr></thead>
+        <tbody>{% for row in alerts.weekend_only %}
+          <tr><td>{{ row.card }}</td><td>{{ row.operator_name }}</td><td>{{ row.product_name }}</td><td>{{ row.weekend_uses }}</td></tr>
           {% else %}<tr><td colspan="4">Nenhum alerta no período.</td></tr>{% endfor %}
         </tbody>
       </table>

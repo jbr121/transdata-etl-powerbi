@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Operação | Painel Praiana{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">ANÁLISE OPERACIONAL</p>
+    <h1>Movimento, arrecadação e linhas</h1>
+    <p>Mapa de calor, receita por hora, queda de movimento e ranking de linhas.</p>
+  </div>
+</section>
+
+<form class="filters" method="get">
+  <div class="filters-heading">
+    <div><span class="filters-icon">⌕</span><strong>Filtros</strong></div>
+    <div class="quick-periods">
+      <button type="button" class="period-button" data-days="7">7 dias</button>
+      <button type="button" class="period-button" data-days="30">30 dias</button>
+    </div>
+  </div>
+  <label>Operadora
+    <select name="operator_id">
+      <option value="">Todas</option>
+      {% for operator in operators %}
+      <option value="{{ operator.operatorid }}" {% if filters.operator_id == operator.operatorid %}selected{% endif %}>
+        {{ operator.operator_nome or operator.operatorid }}
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Data inicial<input type="date" name="start_date" value="{{ filters.start_date }}"></label>
+  <label>Data final<input type="date" name="end_date" value="{{ filters.end_date }}"></label>
+  <button type="submit">Aplicar</button>
+</form>
+
+<section class="panel">
+  <h2>Mapa de calor por dia e hora</h2>
+  <div class="heat-wrap">
+    <div class="heat-grid">
+      <div class="heat-row heat-head">
+        <span></span>
+        {% for hour in range(24) %}<small>{{ hour }}</small>{% endfor %}
+      </div>
+      {% for row in heat_grid %}
+      <div class="heat-row">
+        <b>{{ row.label }}</b>
+        {% for cell in row.cells %}
+        <i title="{{ row.label }} {{ cell.hour }}h: {{ cell.total }}" style="opacity: {{ 0.08 if cell.total == 0 else (cell.intensity / 100) }}"></i>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="grid-two">
+  <article class="panel">
+    <h2>Arrecadação por hora</h2>
+    {% set maximum = hourly|map(attribute='used_value')|max if hourly else 1 %}
+    {% for item in hourly %}
+    <div class="bar-row">
+      <span>{{ "%02d"|format(item.hour) }}h</span>
+      <div class="bar-track"><i style="width: {{ ((item.used_value / maximum * 100) if maximum else 0)|round(1) }}%"></i></div>
+      <b>R$ {{ "{:,.0f}".format(item.used_value).replace(",", ".") }}</b>
+    </div>
+    {% else %}<p class="empty">Sem dados para o período.</p>{% endfor %}
+  </article>
+  <article class="panel">
+    <h2>Linhas mais movimentadas</h2>
+    {% set line_max = lines|map(attribute='total')|max if lines else 1 %}
+    {% for item in lines %}
+    <div class="bar-row">
+      <span title="{{ item.name }}">{{ item.name }}</span>
+      <div class="bar-track card"><i style="width: {{ (item.total / line_max * 100)|round(1) }}%"></i></div>
+      <b>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</b>
+    </div>
+    {% else %}<p class="empty">Sem ligação linha/turno disponível.</p>{% endfor %}
+  </article>
+</section>
+
+<section class="panel table-panel">
+  <h2>Quedas de movimento</h2>
+  <p class="table-note">Dias com menos de 50% da média dos 7 dias anteriores. Pode indicar catraca, coleta ou operação irregular.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Data</th><th>Transações</th><th>Média anterior</th><th>Queda</th></tr></thead>
+      <tbody>
+        {% for item in drops %}
+        <tr>
+          <td>{{ item.day }}</td>
+          <td>{{ "{:,.0f}".format(item.total).replace(",", ".") }}</td>
+          <td>{{ "{:,.0f}".format(item.average).replace(",", ".") }}</td>
+          <td>{{ item.drop }}%</td>
+        </tr>
+        {% else %}<tr><td colspan="4">Nenhuma queda relevante no período.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

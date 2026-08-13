@@ -43,9 +43,14 @@ Para usuários que precisam apenas consultar os indicadores, o projeto inclui um
 - transações, valor usado, viagens e operadoras ativas;
 - análise diária, por operadora e por tipo de cartão;
 - tabelas de resumo diário, operadoras e produtos mais utilizados;
+- revisão antifraude de cartão escolar e gratuito/idoso;
+- mapa de calor, arrecadação por hora e quedas de movimento;
+- monitoramento da saúde do ETL;
 - acesso direto pelo navegador na rede interna.
 
-Guia de instalação e acesso pela rede da empresa: [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).
+Guia de instalação e acesso pela rede da empresa: [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).  
+Evolução do painel: [`docs/EVOLUCAO.md`](docs/EVOLUCAO.md).  
+Problemas resolvidos: [`docs/PROBLEMAS_RESOLVIDOS.md`](docs/PROBLEMAS_RESOLVIDOS.md).
 
 ## Stack
 
@@ -100,7 +105,19 @@ Depois de configurar `DASHBOARD_HOST` e `DASHBOARD_PORT` no `.env`:
 .\scripts\run_dashboard.bat
 ```
 
-Acesse `http://localhost:5050`. Para outros computadores da rede, veja [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).
+Acesse `http://localhost:5050`. Páginas internas:
+
+- `/operacao` — movimento e linhas
+- `/revisao-cartao-estudante` e `/revisao-cartao-idoso` — alertas
+- `/saude-etl` — última coleta por operadora
+
+Para outros computadores da rede, veja [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).
+
+Resumo diário em arquivo (e e-mail opcional):
+
+```bash
+.\scripts\run_daily_summary.bat
+```
 
 ## Estrutura
 
@@ -111,12 +128,15 @@ Acesse `http://localhost:5050`. Para outros computadores da rede, veja [`docs/PA
 ├── .env.example
 ├── scripts/
 │   ├── run_etl.bat
-│   └── run_dashboard.bat
+│   ├── run_dashboard.bat
+│   └── run_daily_summary.bat
 ├── sql/schema.sql
 ├── docs/
 │   ├── POWERBI_PAGINA1.md
 │   ├── AGENDAR_WINDOWS.md
 │   ├── PAINEL_WEB_INTERNO.md
+│   ├── EVOLUCAO.md
+│   ├── PROBLEMAS_RESOLVIDOS.md
 │   └── dashboard-visao-geral.jpg
 ├── templates/               # Telas do painel
 ├── static/                  # Estilos do painel
