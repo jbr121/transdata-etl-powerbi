@@ -349,18 +349,19 @@ def bounded_int(value: str | None, default: int, minimum: int, maximum: int) -> 
         return default
 
 
-def mask_card(card_serial: Any) -> str:
-    """Masks a physical card number before it reaches the browser or logs."""
-    value = str(card_serial or "").strip().rstrip(".0").replace(" ", "")
-    if len(value) >= 4:
-        return f"Cartão ••••{value[-4:]}"
-    return "Cartão mascarado"
+def format_card(card_serial: Any) -> str:
+    """Normalizes the physical card number for internal display."""
+    value = str(card_serial or "").strip()
+    if value.endswith(".0"):
+        value = value[:-2]
+    return value or "Sem numero"
 
 
-def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]:
-    """Returns operational alerts for review; it never joins student personal data."""
-    where = ["p.FamiliaID = 3", "a.NumSerie IS NOT NULL", "a.`Data` IS NOT NULL"]
+def query_card_alerts(filters: dict[str, str | int | None], family_id: int) -> dict[str, Any]:
+    """Returns operational alerts for a card family (e.g. Escolar, Gratuitos)."""
+    where = ["p.FamiliaID = :family_id", "a.NumSerie IS NOT NULL", "a.`Data` IS NOT NULL"]
     params: dict[str, str | int] = {
+        "family_id": family_id,
         "start_hour": filters["start_hour"],
         "end_hour": filters["end_hour"],
         "rapid_seconds": int(filters["rapid_minutes"]) * 60,
@@ -377,7 +378,7 @@ def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]
         params["end_date"] = str(filters["end_date"])
 
     base_cte = f"""
-        WITH student_access AS (
+        WITH card_access AS (
             SELECT
                 a.NumSerie AS card_serial,
                 a.`Data` AS event_time,
@@ -396,7 +397,7 @@ def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]
             {base_cte}
             SELECT card_serial, event_time, operator_name, product_name,
                    HOUR(event_ts) AS event_hour, COUNT(*) OVER() AS total_alerts
-            FROM student_access
+            FROM card_access
             WHERE event_ts IS NOT NULL
               AND (HOUR(event_ts) < :start_hour OR HOUR(event_ts) > :end_hour)
             ORDER BY event_ts DESC
@@ -406,7 +407,7 @@ def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]
             {base_cte}
             SELECT card_serial, event_time, operator_name, product_name,
                    DAYNAME(event_ts) AS weekday_name, COUNT(*) OVER() AS total_alerts
-            FROM student_access
+            FROM card_access
             WHERE event_ts IS NOT NULL AND DAYOFWEEK(event_ts) IN (1, 7)
             ORDER BY event_ts DESC
             LIMIT 100
@@ -416,7 +417,7 @@ def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]
             sequenced AS (
                 SELECT *,
                     LAG(event_ts) OVER (PARTITION BY card_serial ORDER BY event_ts) AS previous_event
-                FROM student_access
+                FROM card_access
                 WHERE event_ts IS NOT NULL
             )
             SELECT card_serial, event_time, previous_event, operator_name, product_name,
@@ -437,7 +438,7 @@ def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]
                     MAX(operator_name) AS operator_name,
                     MAX(product_name) AS product_name,
                     COUNT(*) AS validations
-                FROM student_access
+                FROM card_access
                 WHERE event_ts IS NOT NULL
                 GROUP BY card_serial, DATE(event_ts)
                 HAVING COUNT(*) >= :daily_limit
@@ -471,7 +472,7 @@ def query_student_alerts(filters: dict[str, str | int | None]) -> dict[str, Any]
     }
     for rows in alert_rows.values():
         for row in rows:
-            row["card"] = mask_card(row.pop("card_serial", None))
+            row["card"] = format_card(row.pop("card_serial", None))
             row.pop("total_alerts", None)
 
     return {"operators": operators, "alerts": alert_rows, "totals": totals}
@@ -500,8 +501,26 @@ def dashboard():
     return render_template("dashboard.html", filters=filters, **data)
 
 
-@app.get("/revisao-cartao-estudante")
-def student_card_review():
+CARD_REVIEWS = {
+    "estudante": {
+        "family_id": 3,
+        "title": "Alertas de cartões estudantis",
+        "subtitle": "Indícios de uso indevido do cartão Escolar para análise humana.",
+        "eyebrow": "REVISÃO ESTUDANTIL",
+        "endpoint": "student_card_review",
+    },
+    "idoso": {
+        "family_id": 5,
+        "title": "Alertas de cartões de idoso",
+        "subtitle": "Indícios de uso indevido do cartão Gratuito (idoso) para análise humana.",
+        "eyebrow": "REVISÃO IDOSO",
+        "endpoint": "elderly_card_review",
+    },
+}
+
+
+def render_card_review(kind: str):
+    review = CARD_REVIEWS[kind]
     today = date.today()
     filters: dict[str, str | int | None] = {
         "operator_id": request.args.get("operator_id") or None,
@@ -513,18 +532,28 @@ def student_card_review():
         "rapid_minutes": bounded_int(request.args.get("rapid_minutes"), 5, 1, 60),
         "daily_limit": bounded_int(request.args.get("daily_limit"), 8, 2, 50),
     }
-    cache_key = tuple(filters.values())
+    cache_key = (kind, *filters.values())
     try:
         cached = _anomaly_cache.get(cache_key)
         if cached and monotonic() - cached[0] < CACHE_SECONDS:
             data = cached[1]
         else:
-            data = query_student_alerts(filters)
+            data = query_card_alerts(filters, review["family_id"])
             _anomaly_cache[cache_key] = (monotonic(), data)
     except Exception as exc:
-        logger.exception("Erro ao consultar alertas de cartões estudantis")
+        logger.exception("Erro ao consultar alertas de cartoes %s", kind)
         return render_template("error.html", message=f"Não foi possível consultar os alertas: {exc}"), 500
-    return render_template("student_card_review.html", filters=filters, **data)
+    return render_template("card_review.html", filters=filters, review=review, **data)
+
+
+@app.get("/revisao-cartao-estudante")
+def student_card_review():
+    return render_card_review("estudante")
+
+
+@app.get("/revisao-cartao-idoso")
+def elderly_card_review():
+    return render_card_review("idoso")
 
 
 def main() -> None:

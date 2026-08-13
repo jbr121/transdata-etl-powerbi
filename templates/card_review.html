@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Revisão estudantil | Painel Praiana{% endblock %}
+{% block title %}{{ review.title }} | Painel Praiana{% endblock %}
 {% block content %}
 <section class="page-heading review-heading">
   <div>
-    <p class="eyebrow">REVISÃO OPERACIONAL</p>
-    <h1>Alertas de cartões estudantis</h1>
-    <p>Indícios para análise humana. Um alerta não confirma fraude e não bloqueia nenhum cartão.</p>
+    <p class="eyebrow">{{ review.eyebrow }}</p>
+    <h1>{{ review.title }}</h1>
+    <p>{{ review.subtitle }} Um alerta não confirma fraude e não bloqueia nenhum cartão.</p>
   </div>
   <a class="secondary-button" href="{{ url_for('dashboard') }}">Voltar ao painel</a>
 </section>
@@ -45,7 +45,7 @@
 </section>
 
 <section class="review-notice">
-  <strong>Privacidade:</strong> os cartões são mascarados e dados de estudantes, como nome, documento e escola, não são exibidos.
+  <strong>Ambiente interno:</strong> o número do cartão é exibido para análise operacional. Restrinja o acesso à rede local e ao time autorizado.
 </section>
 
 <section class="grid-two">
