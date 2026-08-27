@@ -2,6 +2,8 @@
 
 O painel substitui o uso diário do Power BI para consulta. Ele lê o MySQL já atualizado pelo ETL e não altera os dados.
 
+A visão geral abre nos **últimos 7 dias** por padrão (pode mudar nos filtros).
+
 ## Primeiro acesso
 
 1. Abra o `.env` local e adicione:
@@ -24,7 +26,19 @@ pip install -r requirements.txt
 ```
 
 4. No PC servidor, abra `http://localhost:5050`.
-5. O painel abre diretamente, sem login.
+5. Por padrão o painel abre diretamente, sem login. Para exigir autenticação, defina no `.env`:
+
+```env
+DASHBOARD_USER=admin
+DASHBOARD_PASSWORD=sua_senha
+DASHBOARD_SECRET_KEY=chave-aleatoria
+```
+
+Atalho na área de trabalho:
+
+```powershell
+.\scripts\create_dashboard_shortcut.ps1
+```
 
 ## Acesso por outro PC da empresa
 
@@ -66,7 +80,7 @@ O painel mostra apenas agregados operacionais:
 
 Ele não lê nem exibe a tabela de estudantes ou dados pessoais.
 
-Como não existe login, mantenha a regra do Firewall limitada a `LocalSubnet` e não exponha a porta 5050 para a internet.
+Como o login é opcional, mantenha a regra do Firewall limitada a `LocalSubnet` e não exponha a porta 5050 para a internet.
 
 ## Rotina
 
@@ -79,6 +93,9 @@ Como não existe login, mantenha a regra do Firewall limitada a `LocalSubnet` e 
    - `http://localhost:5050/revisao-cartao-idoso`
    - `http://localhost:5050/saude-etl`
 5. Resumo diário: `.\scripts\run_daily_summary.bat` (grava `logs/resumo_YYYYMMDD.txt`).
+6. Agendar resumo às 07:00: `.\scripts\register_daily_summary_task.ps1`
+7. Revisão antifraude: exportar CSV ou PDF pelos botões no topo da página.
+8. Após o ETL, a tabela `tb_resumo_diario` acelera a visão geral do painel.
 
 ## Iniciar automaticamente após reiniciar o PC
 

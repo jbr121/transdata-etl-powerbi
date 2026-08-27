@@ -425,6 +425,47 @@ def _ancora_sql(data_inicial: str) -> str:
     return (data_inicial or "").replace("Z", "").replace("T", " ")[:19]
 
 
+def atualizar_resumo_diario() -> None:
+    """Pré-agrega transações por operadora/dia para acelerar o painel web."""
+    sql_create = text(
+        """
+        CREATE TABLE IF NOT EXISTS tb_resumo_diario (
+            operatorid VARCHAR(32) NOT NULL,
+            operator_nome VARCHAR(255),
+            day DATE NOT NULL,
+            transactions INT NOT NULL DEFAULT 0,
+            used_value DOUBLE DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (operatorid, day),
+            KEY idx_resumo_day (day)
+        )
+        """
+    )
+    sql_insert = text(
+        """
+        INSERT INTO tb_resumo_diario (operatorid, operator_nome, day, transactions, used_value)
+        SELECT
+            a.operatorid,
+            MAX(a.operator_nome),
+            LEFT(COALESCE(NULLIF(a.`Data`, ''), a.DataMov), 10),
+            COUNT(*),
+            COALESCE(SUM(a.ValorUsado), 0)
+        FROM tb_acessos a
+        WHERE LEFT(COALESCE(NULLIF(a.`Data`, ''), a.DataMov), 10) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+        GROUP BY a.operatorid, LEFT(COALESCE(NULLIF(a.`Data`, ''), a.DataMov), 10)
+        """
+    )
+    try:
+        engine = create_engine(DB_URI)
+        with engine.begin() as conn:
+            conn.execute(sql_create)
+            conn.execute(text("DELETE FROM tb_resumo_diario"))
+            conn.execute(sql_insert)
+        logger.info("Tabela tb_resumo_diario atualizada.")
+    except Exception as e:
+        logger.warning("Resumo diario nao atualizado: %s", e)
+
+
 def salvar_mysql_full(registros: list, tabela: str) -> None:
     """Cadastros: substitui a tabela inteira."""
     if not registros:
@@ -583,6 +624,19 @@ def main() -> None:
                 return url_export(_path.replace("{date}", date), _op)
 
             dados = extrair_paginado(token, build_url, ep["ancora"], DATA_INICIAL)
+            if not dados and ep["nome"] == "acessos":
+                logger.warning(
+                    "  · %s: 0 acessos — tentando ancora alternativa (campo Data).",
+                    op,
+                )
+                dados = extrair_paginado(token, build_url, ["Data", "DataMov"], DATA_INICIAL)
+            logger.info("  · %s (%s): %s registros", op, OPERADORES.get(op, ""), len(dados))
+            if len(dados) == 0:
+                logger.warning(
+                    "  · ATENCAO %s sem dados em '%s'. Verifique operadora na API Atlas.",
+                    op,
+                    ep["nome"],
+                )
             todos.extend(marcar_operador(dados, op))
 
         salvar_mysql_incremental(
@@ -592,6 +646,8 @@ def main() -> None:
             operator_ids=OPERATOR_IDS,
             data_inicial=DATA_INICIAL,
         )
+        if ep["nome"] == "acessos":
+            atualizar_resumo_diario()
 
     for ep in ENDPOINTS_CADASTRO:
         logger.info("▶ CADASTRO: %s", ep["nome"].upper())

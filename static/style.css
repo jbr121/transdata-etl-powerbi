@@ -90,6 +90,10 @@ td:not(:first-child), th:not(:first-child) { text-align: right; }
 .level-medio { color: #b54708; font-weight: 800; }
 .level-baixo { color: var(--green); font-weight: 800; }
 .left-table td:not(:first-child), .left-table th:not(:first-child) { text-align: left; }
+.login-panel { display: grid; place-items: center; min-height: 50vh; }
+.login-card { width: min(420px, 100%); padding: 28px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: var(--shadow); }
+.login-form { display: grid; gap: 12px; margin-top: 16px; }
+.login-error { color: #b42318; font-size: 13px; margin: 8px 0 0; }
 .heat-wrap { overflow-x: auto; }
 .heat-grid { min-width: 720px; display: grid; gap: 4px; }
 .heat-row { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 3px; align-items: center; }

@@ -12,6 +12,7 @@ __pycache__/
 .venv/
 venv/
 env/
+.pytest_cache/
 
 # Logs e debug
 logs/

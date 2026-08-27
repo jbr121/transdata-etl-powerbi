@@ -1,8 +1,9 @@
 # Pipeline Transdata → MySQL → Painel Web / Power BI
 
-Pipeline ETL em Python para extrair dados operacionais da API Atlas Transdata (OAuth 2.0), gravar em MySQL com **carga incremental** e disponibilizar indicadores no Power BI ou em painel web interno.
+Pipeline ETL em Python para extrair dados operacionais da API Atlas Transdata (OAuth 2.0), gravar em MySQL com **carga incremental** e disponibilizar indicadores no Power BI ou em **painel web interno**.
 
-Repo: https://github.com/jbr121/transdata-etl-powerbi
+Repo: https://github.com/jbr121/transdata-etl-powerbi  
+Licença: [MIT](LICENSE)
 
 ## O que este projeto faz
 
@@ -11,58 +12,68 @@ Repo: https://github.com/jbr121/transdata-etl-powerbi
                                                     │
                                          factos: INCREMENTAL
                                          cadastros: FULL
+                                         resumo: tb_resumo_diario
                                                     ▼
 [ Power BI / Painel web ] ◄──── MySQL ──── [ db_transdata ]
 ```
 
 - Autenticação **OAuth 2.0** (`client_credentials`)
-- Extração paginada por âncora de data
+- Extração paginada por âncora de data (com retry por operadora)
 - Suporte a múltiplas operadoras (`ITJ-1`, `ITJ-2`, `ITJ-3`)
 - **Carga incremental** nos factos + **full** nos cadastros
+- Tabela **`tb_resumo_diario`** para consultas rápidas no painel
 - **Retry HTTP** automático (rede / 429 / 5xx)
 - Validação do `.env` antes de correr
 - Logs em `logs/etl_YYYYMMDD.log`
-- Script para agendar no Windows (`scripts/run_etl.bat`)
-- Painel web interno simples, com filtros e indicadores operacionais
-
-## Dashboard (Power BI)
-
-Página: **Visão Geral** — acessos diários, valor usado e comparativo por operadora.
-
-![Dashboard Visão Geral — acessos diários](docs/dashboard-visao-geral.jpg)
-
-> Print do dashboard em `docs/dashboard-visao-geral.jpg`.  
-> Guia: [`docs/POWERBI_PAGINA1.md`](docs/POWERBI_PAGINA1.md)
-
-## Painel web interno
-
-Para usuários que precisam apenas consultar os indicadores, o projeto inclui um painel web interno:
-
-- filtros por período e operadora;
-- filtros por tipo de cartão e produto;
-- transações, valor usado, viagens e operadoras ativas;
-- análise diária, por operadora e por tipo de cartão;
-- tabelas de resumo diário, operadoras e produtos mais utilizados;
-- revisão antifraude de cartão escolar e gratuito/idoso;
-- mapa de calor, arrecadação por hora e quedas de movimento;
-- monitoramento da saúde do ETL;
-- acesso direto pelo navegador na rede interna.
-
-Guia de instalação e acesso pela rede da empresa: [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).  
-Evolução do painel: [`docs/EVOLUCAO.md`](docs/EVOLUCAO.md).  
-Problemas resolvidos: [`docs/PROBLEMAS_RESOLVIDOS.md`](docs/PROBLEMAS_RESOLVIDOS.md).
+- Painel web Flask com alertas antifraude, export CSV/PDF e login opcional
+- **Testes automatizados** + **GitHub Actions**
 
 ## Stack
 
 | Tecnologia | Uso |
 |---|---|
-| Python 3 | ETL e integração |
+| Python 3 | ETL, painel e testes |
 | Requests | HTTP + retries |
 | Pandas + SQLAlchemy | Transformação e carga |
 | MySQL | Armazenamento |
-| Power BI | Visualização |
-| python-dotenv | Configuração segura |
 | Flask + Waitress | Painel web interno |
+| fpdf2 | Exportação PDF de alertas |
+| pytest | Testes unitários |
+| Power BI | Visualização (opcional) |
+
+## Dashboard (Power BI)
+
+Página: **Visão Geral** — acessos diários, valor usado e comparativo por operadora.
+
+![Dashboard Visão Geral — Power BI](docs/dashboard-visao-geral.jpg)
+
+> Guia: [`docs/POWERBI_PAGINA1.md`](docs/POWERBI_PAGINA1.md)
+
+## Painel web interno
+
+Substitui o Power BI no uso diário interno. Identidade visual Viação Praiana.
+
+![Visão geral do painel web](docs/painel-visao-geral.svg)
+
+![Operação — mapa de calor](docs/painel-operacao.svg)
+
+![Revisão antifraude estudantil](docs/painel-revisao.svg)
+
+> Substitua os SVGs por capturas reais quando possível — veja [`docs/COMO_ADICIONAR_PRINT.md`](docs/COMO_ADICIONAR_PRINT.md).
+
+### Funcionalidades
+
+- Filtros por operadora, período, tipo de cartão e produto
+- Transações, valor usado, viagens e operadoras ativas
+- Mapa de calor, arrecadação por hora, linhas e quedas de movimento
+- Revisão antifraude (estudante e idoso) com ranking de risco
+- Histórico de alertas, exportação **CSV** e **PDF**
+- Saúde do ETL por operadora (inclui diagnóstico ITJ-3)
+- Login opcional via `.env`
+- Resumo diário por e-mail (`scripts/daily_summary.py`)
+
+Guia completo: [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md)  
+Arquitetura: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md)
 
 ## Como executar
 
@@ -77,75 +88,81 @@ copy .env.example .env
 
 Edite o `.env` com `CLIENT_ID`, `CLIENT_SECRET`, `DB_URI` e `DATA_INICIAL`.
 
-Crie a base (opcional):
-
-```bash
-mysql -u root < sql/schema.sql
-```
-
-Corra o pipeline:
-
 ```bash
 python main.py
-```
-
-Ou:
-
-```bash
+# ou
 .\scripts\run_etl.bat
 ```
 
-Agendar diariamente: [`docs/AGENDAR_WINDOWS.md`](docs/AGENDAR_WINDOWS.md)
-
-### Painel web interno
-
-Depois de configurar `DASHBOARD_HOST` e `DASHBOARD_PORT` no `.env`:
+### Painel web
 
 ```bash
 .\scripts\run_dashboard.bat
 ```
 
-Acesse `http://localhost:5050`. Páginas internas:
+Acesse `http://localhost:5050`. Atalho na área de trabalho:
 
-- `/operacao` — movimento e linhas
-- `/revisao-cartao-estudante` e `/revisao-cartao-idoso` — alertas
-- `/saude-etl` — última coleta por operadora
+```powershell
+.\scripts\create_dashboard_shortcut.ps1
+```
 
-Para outros computadores da rede, veja [`docs/PAINEL_WEB_INTERNO.md`](docs/PAINEL_WEB_INTERNO.md).
+Login opcional — defina no `.env`:
 
-Resumo diário em arquivo (e e-mail opcional):
+```env
+DASHBOARD_USER=admin
+DASHBOARD_PASSWORD=sua_senha
+DASHBOARD_SECRET_KEY=chave-aleatoria
+```
+
+### Resumo diário
 
 ```bash
 .\scripts\run_daily_summary.bat
 ```
 
+Agendar às 07:00:
+
+```powershell
+.\scripts\register_daily_summary_task.ps1
+```
+
+### Testes
+
+```bash
+pytest tests/ -q
+```
+
 ## Estrutura
 
 ```text
-├── main.py
-├── dashboard.py            # Painel web interno
-├── requirements.txt
-├── .env.example
-├── scripts/
-│   ├── run_etl.bat
-│   ├── run_dashboard.bat
-│   └── run_daily_summary.bat
+├── main.py                 # ETL Transdata → MySQL
+├── dashboard.py            # Entrada do painel (compat.)
+├── painel/                 # Módulos Flask refatorados
+│   ├── queries.py          # Consultas e alertas
+│   ├── reviews.py          # SQLite de revisões
+│   └── auth.py             # Login opcional
+├── tests/                  # pytest
+├── scripts/                # .bat e agendamento Windows
 ├── sql/schema.sql
 ├── docs/
-│   ├── POWERBI_PAGINA1.md
-│   ├── AGENDAR_WINDOWS.md
+│   ├── ARQUITETURA.md
 │   ├── PAINEL_WEB_INTERNO.md
-│   ├── EVOLUCAO.md
-│   ├── PROBLEMAS_RESOLVIDOS.md
-│   └── dashboard-visao-geral.jpg
-├── templates/               # Telas do painel
-├── static/                  # Estilos do painel
-└── logs/                    # Logs gerados em runtime
+│   └── painel-*.svg        # Previews do painel
+├── templates/
+└── static/
 ```
+
+## GitHub (portfólio)
+
+Sugestão de **topics**: `python`, `etl`, `flask`, `mysql`, `power-bi`, `data-engineering`, `transport`
+
+Descrição sugerida: *ETL Transdata → MySQL → painel web interno + Power BI*
 
 ## Segurança
 
-Secrets ficam só no `.env` local (não versionado).
+- Secrets ficam só no `.env` local (não versionado)
+- Login do painel é opcional; na rede interna pode ficar desativado
+- Alertas usam série interna (`NumSerie`), não dados pessoais
 
 ## Autor
 

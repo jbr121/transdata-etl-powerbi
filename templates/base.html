@@ -17,6 +17,9 @@
       <a class="review-link" href="{{ url_for('student_card_review') }}">Revisão estudantil</a>
       <a class="review-link" href="{{ url_for('elderly_card_review') }}">Revisão idoso</a>
       <a class="review-link" href="{{ url_for('health') }}">Saúde ETL</a>
+      {% if session.get('authenticated') %}
+      <a class="review-link" href="{{ url_for('logout') }}">Sair</a>
+      {% endif %}
       <span class="topbar-status"><i></i> Ambiente interno</span>
     </div>
   </header>

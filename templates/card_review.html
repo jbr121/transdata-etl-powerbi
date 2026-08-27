@@ -9,6 +9,7 @@
   </div>
   <div class="heading-actions">
     <a class="secondary-button" href="{{ url_for('export_review_csv', kind=kind) }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}">Exportar CSV</a>
+    <a class="secondary-button" href="{{ url_for('export_review_pdf', kind=kind) }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}">Exportar PDF</a>
     <a class="secondary-button" href="{{ url_for('dashboard') }}">Voltar ao painel</a>
   </div>
 </section>
@@ -53,6 +54,27 @@
 <section class="review-notice">
   <strong>Ambiente interno:</strong> exibimos a série interna do cartão (campo <code>NumSerie</code> da bilhetagem), não o número impresso. A API de acessos não fornece o número físico nem o nome do portador.
 </section>
+
+{% if alert_history %}
+<section class="panel table-panel">
+  <h2>Histórico de alertas (últimos dias)</h2>
+  <p class="table-note">Totais gravados a cada consulta desta página.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Data</th><th>Total</th><th>Detalhe</th></tr></thead>
+      <tbody>
+        {% for row in alert_history|reverse %}
+        <tr>
+          <td>{{ row.day }}</td>
+          <td>{{ row.total }}</td>
+          <td>{% for t, n in row.by_type.items() %}{{ t }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 <section class="panel table-panel">
   <h2>Ranking de risco</h2>

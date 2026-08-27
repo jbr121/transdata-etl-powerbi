@@ -15,6 +15,7 @@ USE db_transdata;
 --
 -- Exemplos de tabelas:
 --   tb_acessos, tb_viagens, tb_turnos, tb_encerrantes, tb_caixas
+--   tb_resumo_diario (gerada pelo ETL — agregacao diaria por operadora)
 
 -- Dimensões / cadastros (carga full replace no ETL):
 --   tb_linhas, tb_produtos, tb_familias, tb_tarifas, tb_tipos_turno, tb_eventos

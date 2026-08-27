@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Login | Painel Transdata{% endblock %}
+{% block content %}
+<section class="login-panel">
+  <div class="login-card">
+    <p class="eyebrow">ACESSO INTERNO</p>
+    <h1>Entrar no painel</h1>
+    {% if auth_enabled %}
+    <p>Use as credenciais definidas no arquivo <code>.env</code> (<code>DASHBOARD_USER</code> / <code>DASHBOARD_PASSWORD</code>).</p>
+    {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
+    <form method="post" class="login-form">
+      <label>Usuário<input type="text" name="username" autocomplete="username" required></label>
+      <label>Senha<input type="password" name="password" autocomplete="current-password" required></label>
+      <button type="submit">Entrar</button>
+    </form>
+    {% else %}
+    <p>Login desativado. Defina <code>DASHBOARD_USER</code> e <code>DASHBOARD_PASSWORD</code> no <code>.env</code> para exigir autenticação.</p>
+    <a class="secondary-button" href="{{ url_for('dashboard') }}">Ir para o painel</a>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

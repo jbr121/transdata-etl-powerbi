@@ -132,6 +132,9 @@
       </table>
     </div>
     {% if not trips_available %}<p class="table-note">Viagens foram ocultadas: elas não possuem relação com produto ou tipo de cartão.</p>{% endif %}
+    {% if used_summary_table and not card_types %}
+    <p class="table-note">Detalhe por produto/cartão aparece ao filtrar um tipo de cartão. A visão geral usa a tabela-resumo para abrir mais rápido.</p>
+    {% endif %}
   </article>
 
   <article class="panel table-panel">

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#f4f7fb"/>
+  <rect width="960" height="56" fill="#0b4f8a"/>
+  <text x="24" y="36" fill="#fff" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700">Painel Operacional  Visão geral</text>
+  <rect x="24" y="80" width="912" height="72" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <rect x="24" y="168" width="210" height="88" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <rect x="252" y="168" width="210" height="88" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <rect x="480" y="168" width="210" height="88" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <rect x="708" y="168" width="228" height="88" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <text x="40" y="200" fill="#667085" font-family="Segoe UI, Arial, sans-serif" font-size="12">Transações</text>
+  <text x="268" y="200" fill="#667085" font-family="Segoe UI, Arial, sans-serif" font-size="12">Valor usado</text>
+  <text x="496" y="200" fill="#667085" font-family="Segoe UI, Arial, sans-serif" font-size="12">Viagens</text>
+  <text x="724" y="200" fill="#667085" font-family="Segoe UI, Arial, sans-serif" font-size="12">Operadoras</text>
+  <rect x="24" y="276" width="560" height="220" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <rect x="600" y="276" width="336" height="220" rx="10" fill="#fff" stroke="#d8e2ef"/>
+  <polyline points="60,450 120,390 180,410 240,340 300,360 360,300 420,320 480,280 540,300" fill="none" stroke="#0879bd" stroke-width="3"/>
+  <text x="40" y="300" fill="#344054" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Acessos diários</text>
+  <text x="616" y="300" fill="#344054" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">Por operadora</text>
+</svg>
